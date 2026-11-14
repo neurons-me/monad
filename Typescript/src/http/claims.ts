@@ -138,11 +138,12 @@ export const claimRequestHandler: express.RequestHandler = async (req, res) => {
     publicKey: String(body.publicKey || "").trim() || null,
     privateKey: String(body.privateKey || "").trim() || null,
     proof: (body.proof && typeof body.proof === "object") ? body.proof : null,
+    link: (body.link && typeof body.link === "object") ? body.link as any : null,
   });
 
   if (!out.ok) {
     const status =
-      out.error === "NAMESPACE_TAKEN"
+      out.error === "NAMESPACE_TAKEN" || out.error === "IDENTITY_TAKEN"
         ? 409
         : out.error === "NAMESPACE_REQUIRED"
             || out.error === "CLAIM_KEY_INVALID"

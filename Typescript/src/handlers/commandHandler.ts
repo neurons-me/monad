@@ -26,7 +26,7 @@ import {
 } from "../runtime/commands.js";
 
 function claimStatusCode(error: string): number {
-  if (error === "NAMESPACE_TAKEN") return 409;
+  if (error === "NAMESPACE_TAKEN" || error === "IDENTITY_TAKEN") return 409;
   if (
     error === "NAMESPACE_REQUIRED"
     || error === "CLAIM_KEY_INVALID"
@@ -97,6 +97,7 @@ export const meCommandHandler: express.RequestHandler = async (req, res) => {
       publicKey: String(body.publicKey || "").trim() || null,
       privateKey: String(body.privateKey || "").trim() || null,
       proof: (body.proof && typeof body.proof === "object") ? body.proof as any : null,
+      link: (body.link && typeof body.link === "object") ? body.link as any : null,
     });
 
     if (!out.ok) return res.status(claimStatusCode(out.error)).json(createErrorEnvelope(target, { error: out.error }));
@@ -159,6 +160,7 @@ const rootCompatClaimHandler: express.RequestHandler = async (req, res) => {
     publicKey: String(body.publicKey || "").trim() || null,
     privateKey: String(body.privateKey || "").trim() || null,
     proof: (body.proof && typeof body.proof === "object") ? body.proof as any : null,
+    link: (body.link && typeof body.link === "object") ? body.link as any : null,
   });
 
   if (!out.ok) {

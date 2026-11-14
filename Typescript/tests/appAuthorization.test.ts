@@ -95,7 +95,10 @@ async function post(origin: string, urlPath: string, body: unknown) {
 }
 
 /** Claims an arbitrary namespace (prefixed OR bare-root) under a chosen identityHash. */
-async function claimNamespaceAs(origin: string, namespace: string, identityHash: string, secret: string) {
+async function claimNamespaceAs(
+  origin: string, namespace: string, identityHash: string, secret: string,
+  linkFrom?: { namespace: string; sign(message: string): Promise<string> },
+) {
   const branchSeed = await deriveBranchProofSeed(secret, namespace);
   const { privateKey, publicKey } = await importEd25519SigningKey(branchSeed);
   const publicKeyRaw = Buffer.from(await crypto.subtle.exportKey("raw", publicKey)).toString("base64url");
@@ -105,12 +108,22 @@ async function claimNamespaceAs(origin: string, namespace: string, identityHash:
   const proofMessage = normalizeProofMessage(proofPayload);
   const proofSignature = await signEd25519Proof(privateKey, proofMessage);
 
+  // A second namespace under an identityHash already claimed here needs the first claim's key to sign the link.
+  const link = linkFrom
+    ? {
+      fromNamespace: linkFrom.namespace,
+      timestamp,
+      signature: await linkFrom.sign(normalizeProofMessage({ op: "identity-link", identityHash, fromNamespace: linkFrom.namespace, toNamespace: namespace, toPublicKey: publicKeyRaw, timestamp })),
+    }
+    : undefined;
+
   const claimRes = await post(origin, "/", {
     operation: "claim",
     namespace,
     secret,
     identityHash,
     proof: { message: proofMessage, signature: proofSignature, publicKey: publicKeyRaw, timestamp },
+    ...(link ? { link } : {}),
   });
   if (claimRes.status !== 201) {
     throw new Error(`Test setup failed: claiming "${namespace}" returned ${claimRes.status} ${JSON.stringify(claimRes.json)}`);
@@ -163,7 +176,7 @@ describe("apps.<appId>.* authorization", () => {
     // Alice also claims her own prefixed identity -- the "caller" identity
     // her own commit writes get signed/verified against (isNamespaceWriteAuthorized
     // checks getClaim(caller.namespace), separate from the namespace-ownership check).
-    const alice = await claimNamespaceAs(origin, `alice.${ROOT_NAMESPACE}`, "alice", "alice-secret");
+    const alice = await claimNamespaceAs(origin, `alice.${ROOT_NAMESPACE}`, "alice", "alice-secret", aliceRoot);
     const bob = await claimNamespaceAs(origin, `bob.${ROOT_NAMESPACE}`, "bob", "bob-secret");
     const eve = await claimNamespaceAs(origin, `eve.${ROOT_NAMESPACE}`, "eve", "eve-secret");
     void aliceRoot;

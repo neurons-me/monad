@@ -11,6 +11,19 @@ export type NamespaceClaimInput = {
   publicKey?: string | null;
   privateKey?: string | null;
   proof?: NamespaceClaimProof | null;
+  /** Required when the identityHash is already held by another claim here: that claim's key signs the link. */
+  link?: IdentityLinkProof | null;
+};
+
+/**
+ * A claim under an identityHash this monad already holds for `fromNamespace`, signed by `fromNamespace`'s claim key over
+ * normalizeProofMessage({ op: "identity-link", identityHash, fromNamespace, toNamespace, toPublicKey, timestamp }), where
+ * toPublicKey is the new claim proof's raw public key. Without it a public identityHash would be enough to claim it.
+ */
+export type IdentityLinkProof = {
+  fromNamespace: string;
+  timestamp: number;
+  signature: string;
 };
 
 // { namespace, proof }: proof is a real this.me ClaimProof (the same shape
@@ -71,6 +84,7 @@ export type ClaimNamespaceResult =
         | "NAMESPACE_REQUIRED"
         | "PROOF_REQUIRED"
         | "NAMESPACE_TAKEN"
+        | "IDENTITY_TAKEN"
         | "RESERVED_HANDLE"
         | "CLAIM_KEY_INVALID"
         | "CLAIM_KEYPAIR_MISMATCH"

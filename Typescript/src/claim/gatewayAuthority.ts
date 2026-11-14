@@ -116,6 +116,8 @@ export type GatewayAuthorityError =
   | "ACTING_KEY_NOT_FOUND"
   | "ACTING_KEY_REVOKED"
   | "PERMISSION_DENIED"
+  | "NAMESPACE_NOT_ANCHORED"
+  | "TARGET_IDENTITY_MISMATCH"
   | "OWNER_ONLY"
   | "TARGET_NOT_ADMIN"
   | "CANNOT_REVOKE_OWNER"
@@ -381,6 +383,11 @@ export function bootstrapGatewayAuthority(input: BootstrapGatewayAuthorityInput)
   if (existingDurable?.owner && existingDurable.owner !== identityHash) {
     return { ok: false, error: "ALREADY_BOOTSTRAPPED" };
   }
+  // Re-bootstrap refreshes the owner's anchored key; it must come from the owner's anchored namespace, or a second
+  // namespace declaring the owner's (public) identityHash could re-anchor the owner onto itself.
+  if (existingDurable?.owner && !isAnchoredNamespace(existingDurable, identityHash, namespace)) {
+    return { ok: false, error: "NAMESPACE_NOT_ANCHORED" };
+  }
 
   const isFirstBootstrap = !existingDurable?.owner;
   const stateDir = getKernelStateDir();
@@ -488,6 +495,11 @@ export function bootstrapGatewayAuthority(input: BootstrapGatewayAuthorityInput)
 
 // ─── shared acting-key + authorization check ───────────────────────────
 
+function isAnchoredNamespace(record: GatewayAuthorityRecord, identityHash: string, namespace: string): boolean {
+  const anchored = normalizeNamespaceIdentity(String(record.namespaces?.[identityHash] || ""));
+  return Boolean(anchored) && anchored === namespace;
+}
+
 function resolveActingIdentity(
   gatewayId: string,
   namespace: string,
@@ -518,6 +530,10 @@ function resolveActingIdentity(
   // (that flag means "can administer the keychain," a different, narrower
   // privilege — see this file's own header comment).
   if (record.admins[actingIdentity] !== true) return { ok: false, error: "PERMISSION_DENIED" };
+  // An identityHash is public, so holding it is not authority: the acting namespace must be the one this record
+  // anchored for that identity (at bootstrap or grant). Another namespace whose claim declares the same identityHash
+  // gets nothing here.
+  if (!isAnchoredNamespace(record, actingIdentity, namespace)) return { ok: false, error: "NAMESPACE_NOT_ANCHORED" };
 
   return { ok: true, value: { record, actingIdentity, actingKeyPublicKey: key.publicKey } };
 }
@@ -559,6 +575,10 @@ export function grantGatewayAdmin(input: GrantGatewayAdminInput): GatewayAuthori
   const resolved = resolveActingIdentity(gatewayId, namespace, actingKeyId);
   if (!resolved.ok) return resolved;
   const { record, actingKeyPublicKey } = resolved.value;
+
+  // The grant anchors targetIdentityHash to targetNamespace; that namespace must already be claimed by that identity
+  // here, or whoever later claims it (declaring that identityHash) would inherit the grant.
+  if (getClaim(targetNamespace)?.identityHash !== targetIdentityHash) return { ok: false, error: "TARGET_IDENTITY_MISMATCH" };
 
   if (isReplayed(`grant:${gatewayId}`, actingKeyId, input.nonce)) return { ok: false, error: "REPLAY_REJECTED" };
 

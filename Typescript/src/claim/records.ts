@@ -284,6 +284,48 @@ export function rebuildProjectedNamespaceClaims(): number {
   return 0;
 }
 
+/**
+ * The claim (other than `exceptNamespace`) that already carries `identityHash`, if any. An identityHash is public and a
+ * v1 proof cannot show that the signer holds the seed behind it, so it is bound to the FIRST namespace claimed with it:
+ * a second claim declaring it would otherwise inherit everything granted to that identity elsewhere (gateway authority,
+ * group ownership, netget admin sessions). Claims written by the operator CLI (re-root) do not pass through here.
+ */
+export function findClaimByIdentity(identityHash: string, exceptNamespace = ""): ClaimRecord | undefined {
+  const wanted = String(identityHash || "").trim();
+  if (!wanted) return undefined;
+  const except = normalizeNamespace(exceptNamespace);
+  // The kernel does not enumerate a branch (a read of `daemon.claims` is undefined), so the candidates come from the
+  // persistent claim files every claim writes, and each one counts only while the kernel still holds that claim with
+  // that identityHash.
+  for (const { claim } of listPersistentClaims()) {
+    if (String(claim.identityHash || "") !== wanted) continue;
+    const namespace = normalizeNamespace(String(claim.namespace || ""));
+    if (!namespace || namespace === except) continue;
+    const record = getClaim(namespace);
+    if (record && String(record.identityHash || "") === wanted) return record;
+  }
+  return undefined;
+}
+
+/** See IdentityLinkProof: the existing holder's claim key signs this exact new claim (namespace + proof key). */
+function verifyIdentityLink(input: NamespaceClaimInput, toNamespace: string, identityHash: string): boolean {
+  const link = input.link;
+  if (!link || typeof link !== "object") return false;
+  const fromNamespace = normalizeNamespace(String(link.fromNamespace || ""));
+  const timestamp = Number(link.timestamp);
+  const toPublicKey = String(input.proof?.publicKey || "").trim();
+  if (!fromNamespace || fromNamespace === toNamespace || !toPublicKey) return false;
+  if (!Number.isFinite(timestamp) || !enforceClaimProofWindow(timestamp)) return false;
+  const holder = getClaim(fromNamespace);
+  if (!holder || holder.identityHash !== identityHash || !holder.publicKey) return false;
+  const message = normalizeProofMessage({ op: "identity-link", identityHash, fromNamespace, toNamespace, toPublicKey, timestamp });
+  try {
+    return crypto.verify(null, Buffer.from(message), crypto.createPublicKey(holder.publicKey), Buffer.from(String(link.signature || ""), "base64url"));
+  } catch {
+    return false;
+  }
+}
+
 export function getClaim(namespace: string): ClaimRecord | undefined {
   const ns = normalizeNamespace(namespace);
   if (!ns) return undefined;
@@ -311,6 +353,9 @@ export async function claimNamespace(input: NamespaceClaimInput): Promise<ClaimN
 
   const exists = getClaim(namespace);
   if (exists) return { ok: false, error: "NAMESPACE_TAKEN" };
+  if (findClaimByIdentity(identityHash, namespace) && !verifyIdentityLink(input, namespace, identityHash)) {
+    return { ok: false, error: "IDENTITY_TAKEN" };
+  }
 
   const now = Date.now();
   let persistentClaim: PersistentClaimSummary;

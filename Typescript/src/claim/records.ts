@@ -9,7 +9,7 @@ import {
   writePersistentClaimBundle,
 } from "./manager.js";
 import { hasReservedHandleLabel, normalizeNamespaceIdentity, normalizeNamespaceRootName, parseNamespaceIdentityParts } from "../namespace/identity.js";
-import { appendSemanticMemory } from "./memoryStore.js";
+import { appendSemanticMemory, readSemanticBranchForNamespace } from "./memoryStore.js";
 import type {
   ClaimNamespaceResult,
   ClaimRecord,
@@ -322,6 +322,7 @@ function readIndexedAnchor(identityHash: string): ClaimRecord | undefined {
 function deriveAnchorFromKernel(identityHash: string): ClaimRecord | undefined {
   const seen = new Set<string>();
   let best: ClaimRecord | undefined;
+  let candidates = 0;
   for (const entry of getKernelMemoryLog()) {
     const path = String(entry?.path || "");
     if (!path.startsWith(CLAIMS_PREFIX)) continue;
@@ -332,20 +333,65 @@ function deriveAnchorFromKernel(identityHash: string): ClaimRecord | undefined {
     if (!record || record.identityHash !== identityHash) continue;
     const namespace = normalizeNamespace(String(record.namespace || ""));
     if (!namespace || claimPath(namespace) !== `${CLAIMS_PREFIX}${key}`) continue;
+    candidates += 1;
     if (
       !best ||
       Number(record.createdAt) < Number(best.createdAt) ||
       (Number(record.createdAt) === Number(best.createdAt) && namespace < best.namespace)
     ) best = record;
   }
+  if (best && candidates > 1) {
+    // A compatibility rule, not proof of who holds the seed: say so whenever it had to choose.
+    console.warn(`[claims] identity ${identityHash.slice(0, 12)}… is carried by ${candidates} claims; anchor taken as the earliest (${best.namespace})`);
+  }
   return best;
 }
 
-/** The claim that anchors `identityHash` here (see IDENTITIES_BRANCH), read from kernel state; undefined if none. */
-export function getIdentityAnchor(identityHash: string): ClaimRecord | undefined {
+/** Every namespace a gateway record on this monad anchors `identityHash` to (`daemon.gateways.<id>.namespaces`). */
+function gatewayAnchoredNamespaces(identityHash: string): string[] {
+  const branch = readSemanticBranchForNamespace(getRootNamespace(), "daemon.gateways");
+  if (!branch || typeof branch !== "object") return [];
+  const found = new Set<string>();
+  for (const record of Object.values(branch as Record<string, unknown>)) {
+    const anchored = record && typeof record === "object" ? (record as { namespaces?: Record<string, unknown> }).namespaces : null;
+    const namespace = anchored && typeof anchored[identityHash] === "string" ? normalizeNamespace(String(anchored[identityHash])) : "";
+    if (namespace) found.add(namespace);
+  }
+  return [...found];
+}
+
+export type IdentityAnchorResolution =
+  | { kind: "none" }
+  | { kind: "anchor"; record: ClaimRecord }
+  /** Contradictory state: no anchor is chosen, so no claim or link for this identity is accepted until resolved. */
+  | { kind: "ambiguous"; reason: string };
+
+/**
+ * The claim that anchors `identityHash` here, from kernel state. Gateway authority already anchored to a namespace is
+ * never displaced by the compatibility rule (earliest claim): a gateway's anchor, when there is one, IS the identity's
+ * anchor. Contradictions are not resolved silently -- gateways anchoring different namespaces, a gateway anchor whose
+ * claim no longer carries the identity, or an index disagreeing with the gateway all come back `ambiguous`.
+ */
+export function resolveIdentityAnchor(identityHash: string): IdentityAnchorResolution {
   const wanted = String(identityHash || "").trim();
-  if (!wanted) return undefined;
-  return readIndexedAnchor(wanted) ?? deriveAnchorFromKernel(wanted);
+  if (!wanted) return { kind: "none" };
+  const indexed = readIndexedAnchor(wanted);
+  const gateways = gatewayAnchoredNamespaces(wanted);
+  if (gateways.length > 1) return { kind: "ambiguous", reason: "GATEWAYS_DISAGREE" };
+  if (gateways.length === 1) {
+    const record = getClaim(gateways[0]);
+    if (!record || record.identityHash !== wanted) return { kind: "ambiguous", reason: "GATEWAY_ANCHOR_NOT_HELD" };
+    if (indexed && normalizeNamespace(indexed.namespace) !== gateways[0]) return { kind: "ambiguous", reason: "INDEX_DISAGREES_WITH_GATEWAY" };
+    return { kind: "anchor", record };
+  }
+  const record = indexed ?? deriveAnchorFromKernel(wanted);
+  return record ? { kind: "anchor", record } : { kind: "none" };
+}
+
+/** The anchoring claim when there is exactly one; undefined when there is none OR the state is ambiguous. */
+export function getIdentityAnchor(identityHash: string): ClaimRecord | undefined {
+  const resolved = resolveIdentityAnchor(identityHash);
+  return resolved.kind === "anchor" ? resolved.record : undefined;
 }
 
 /**
@@ -402,7 +448,12 @@ export async function claimNamespace(input: NamespaceClaimInput): Promise<ClaimN
 
   const exists = getClaim(namespace);
   if (exists) return { ok: false, error: "NAMESPACE_TAKEN" };
-  const anchor = getIdentityAnchor(identityHash);
+  const resolution = resolveIdentityAnchor(identityHash);
+  if (resolution.kind === "ambiguous") {
+    console.warn(`[claims] identity ${identityHash.slice(0, 12)}… has contradictory anchors (${resolution.reason}); claim refused`);
+    return { ok: false, error: "IDENTITY_TAKEN" };
+  }
+  const anchor = resolution.kind === "anchor" ? resolution.record : undefined;
   if (anchor && !verifyIdentityLink(input, namespace, anchor)) {
     return { ok: false, error: "IDENTITY_TAKEN" };
   }

@@ -102,6 +102,27 @@ async function transfer(namespace: string, keyId: string, device: Key, targetIde
   return post(`/api/v1/gateway/${GATEWAY_ID}/transfer`, { namespace, actingKeyId: keyId, targetIdentityHash, nonce: n, timestamp, signature });
 }
 
+/** A claim planted straight into the kernel, as an old state could hold it (no index entry, no claim file). */
+function plantClaim(namespace: string, identityHash: string, key: Key, createdAt: number) {
+  const spki = Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(key.publicKeyRaw, "base64url")]);
+  const pem = createPublicKey({ key: spki, format: "der", type: "spki" }).export({ type: "spki", format: "pem" }).toString();
+  (getKernel() as any).daemon.claims[namespace.replace(/\./g, "__")]({ namespace, identityHash, publicKey: pem, createdAt, updatedAt: createdAt });
+}
+
+/** A v1 claim for `handle` declaring `identityHash`, with an identity-link from `fromNamespace` signed by `signer`. */
+async function linkedClaim(handle: string, identityHash: string, fromNamespace: string, signer: Key) {
+  const fresh = await freshKey();
+  const toNamespace = `${handle}.${ROOT}`;
+  const timestamp = Date.now();
+  const message = normalizeProofMessage({ identityHash, expression: handle, namespace: toNamespace, rootNamespace: ROOT, challenge: null, timestamp });
+  const signature = await signer.sign(normalizeProofMessage({ op: "identity-link", identityHash, fromNamespace, toNamespace, toPublicKey: fresh.publicKeyRaw, timestamp }));
+  return post("/", {
+    operation: "claim", namespace: toNamespace, identityHash,
+    proof: { message, signature: await fresh.sign(message), publicKey: fresh.publicKeyRaw, timestamp },
+    link: { fromNamespace, timestamp, signature },
+  });
+}
+
 beforeAll(async () => {
   resetKernelStateForTests();
   resetKeychainNonceCacheForTests();
@@ -147,7 +168,9 @@ describe("a public identityHash is not authority", () => {
     steps["2 claim with foreign identityHash"] = `${c.res.status} ${c.res.json?.error ?? ""}`.trim();
     expect(c.res.status).toBe(409);
     expect(c.res.json?.error).toBe("IDENTITY_TAKEN");
-    expect((await get(`/api/v1/claim-status?namespace=impostor.${ROOT}`)).json?.target?.namespace?.me?.claimed ?? false).toBe(false);
+    const status = await get(`/api/v1/claim-status?namespace=impostor.${ROOT}`);
+    expect(status.json?.claimed).toBe(false); // the refusal left no claim
+    expect((await get(`/api/v1/claim-status?namespace=${owner.handle}.${ROOT}`)).json?.claimed).toBe(true);
   });
 
   it("a second namespace for the same identity needs a link signed by the holder's claim key", async () => {
@@ -269,5 +292,40 @@ describe("a public identityHash is not authority", () => {
     const rb = await bootstrap(owner.namespace!, owner.identityHash, owner.keyId!, owner.device!);
     expect(rb.status).toBe(201);
     expect(rb.json.record.namespaces[owner.identityHash]).toBe(owner.namespace);
+  });
+  it("the gateway's anchor is not displaced by an OLDER duplicate claim (earliest is only a compatibility rule)", async () => {
+    // A legacy identity (no index entry): two claims carry it, and the gateway anchored the LATER one.
+    const legacyId = hex(32);
+    const earlyKey = await freshKey();
+    const lateKey = await freshKey();
+    plantClaim(`legacy-early.${ROOT}`, legacyId, earlyKey, 1);
+    plantClaim(`legacy-late.${ROOT}`, legacyId, lateKey, 100);
+    const now = Date.now();
+    (getKernel() as any).daemon.gateways["legacy__gw"]({
+      gatewayId: "legacy.gw", owner: legacyId, admins: { [legacyId]: true },
+      grants: {}, pubkeys: {}, usernames: {}, namespaces: { [legacyId]: `legacy-late.${ROOT}` }, createdAt: now, updatedAt: now,
+    });
+    const viaEarly = await linkedClaim("via-early", legacyId, `legacy-early.${ROOT}`, earlyKey);
+    expect(viaEarly.status).toBe(409);
+    expect(viaEarly.json?.error).toBe("IDENTITY_TAKEN");
+    const viaLate = await linkedClaim("via-late", legacyId, `legacy-late.${ROOT}`, lateKey);
+    expect(viaLate.status).toBe(201);
+  });
+
+  it("contradictory anchors are not resolved silently: every claim and link for that identity is refused", async () => {
+    // a second gateway record anchoring the same identity to a DIFFERENT namespace
+    const now = Date.now();
+    plantClaim(`older.${ROOT}`, owner.identityHash, await freshKey(), 1);
+    (getKernel() as any).daemon.gateways["contradicting__gw"]({
+      gatewayId: "contradicting.gw", owner: owner.identityHash, admins: { [owner.identityHash]: true },
+      grants: {}, pubkeys: {}, usernames: {}, namespaces: { [owner.identityHash]: `older.${ROOT}` }, createdAt: now, updatedAt: now,
+    });
+    const viaOwner = await linkedClaim("after-contradiction", owner.identityHash, owner.namespace!, owner.claimKey!);
+    expect(viaOwner.status).toBe(409);
+    expect(viaOwner.json?.error).toBe("IDENTITY_TAKEN");
+    expect((await get(`/api/v1/claim-status?namespace=after-contradiction.${ROOT}`)).json?.claimed).toBe(false);
+    // the gateway's own authority is untouched by this: it is decided by its record, not by the claim anchor
+    const m = await setMainServer(owner.namespace!, owner.keyId!, owner.device!, "still-owner.example");
+    expect(m.status).toBe(200);
   });
 });

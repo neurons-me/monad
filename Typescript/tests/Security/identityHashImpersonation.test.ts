@@ -213,6 +213,44 @@ describe("a public identityHash is not authority", () => {
     expect(Object.keys(after.json.record.admins)).toEqual([owner.identityHash]);
   });
 
+  it("identity-link: only the anchor's key links -- not an older duplicate carrying the same hash", async () => {
+    // impostor.<root> was planted above with the owner's identityHash and the impostor's key; it is not the anchor.
+    const fresh = await freshKey();
+    const toNamespace = `via-duplicate.${ROOT}`;
+    const timestamp = Date.now();
+    const message = normalizeProofMessage({ identityHash: owner.identityHash, expression: "via-duplicate", namespace: toNamespace, rootNamespace: ROOT, challenge: null, timestamp });
+    const linkSignature = await impostor.claimKey!.sign(normalizeProofMessage({ op: "identity-link", identityHash: owner.identityHash, fromNamespace: impostor.namespace, toNamespace, toPublicKey: fresh.publicKeyRaw, timestamp }));
+    const r = await post("/", {
+      operation: "claim", namespace: toNamespace, identityHash: owner.identityHash,
+      proof: { message, signature: await fresh.sign(message), publicKey: fresh.publicKeyRaw, timestamp },
+      link: { fromNamespace: impostor.namespace, timestamp, signature: linkSignature },
+    });
+    expect(r.status).toBe(409);
+    expect(r.json?.error).toBe("IDENTITY_TAKEN");
+  });
+
+  it("identity-link: a holder whose authority is not its v1 key (agent-only) cannot link with that key", async () => {
+    const agentIdentity = hex(32);
+    const v1Key = await freshKey();
+    const holderNs = `agent-held.${ROOT}`;
+    const spki = Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), Buffer.from(v1Key.publicKeyRaw, "base64url")]);
+    const pem = createPublicKey({ key: spki, format: "der", type: "spki" }).export({ type: "spki", format: "pem" }).toString();
+    const now = Date.now();
+    (getKernel() as any).daemon.claims[holderNs.replace(/\./g, "__")]({ namespace: holderNs, identityHash: agentIdentity, publicKey: pem, createdAt: now, updatedAt: now, authority: { kind: "agent", agentKeyId: "k1" } });
+    const fresh = await freshKey();
+    const toNamespace = `agent-side.${ROOT}`;
+    const timestamp = Date.now();
+    const message = normalizeProofMessage({ identityHash: agentIdentity, expression: "agent-side", namespace: toNamespace, rootNamespace: ROOT, challenge: null, timestamp });
+    const linkSignature = await v1Key.sign(normalizeProofMessage({ op: "identity-link", identityHash: agentIdentity, fromNamespace: holderNs, toNamespace, toPublicKey: fresh.publicKeyRaw, timestamp }));
+    const r = await post("/", {
+      operation: "claim", namespace: toNamespace, identityHash: agentIdentity,
+      proof: { message, signature: await fresh.sign(message), publicKey: fresh.publicKeyRaw, timestamp },
+      link: { fromNamespace: holderNs, timestamp, signature: linkSignature },
+    });
+    expect(r.status).toBe(409);
+    expect(r.json?.error).toBe("IDENTITY_TAKEN");
+  });
+
   it("a grant anchors only a namespace already claimed by that identity", async () => {
     const g = await grant(owner.namespace!, owner.keyId!, owner.device!, { identityHash: hex(32), namespace: `unclaimed.${ROOT}` });
     expect(g.status).toBe(409);

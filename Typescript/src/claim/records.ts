@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { normalizeProofMessage, verifyEd25519Signature } from "this.me";
-import { getKernel, getRootNamespace } from "../kernel/manager.js";
+import { getKernel, getKernelMemoryLog, getRootNamespace } from "../kernel/manager.js";
 import { saveSnapshot } from "../kernel/manager.js";
 import {
   buildPersistentClaimBundle,
@@ -285,42 +285,91 @@ export function rebuildProjectedNamespaceClaims(): number {
 }
 
 /**
- * The claim (other than `exceptNamespace`) that already carries `identityHash`, if any. An identityHash is public and a
- * v1 proof cannot show that the signer holds the seed behind it, so it is bound to the FIRST namespace claimed with it:
- * a second claim declaring it would otherwise inherit everything granted to that identity elsewhere (gateway authority,
- * group ownership, netget admin sessions). Claims written by the operator CLI (re-root) do not pass through here.
+ * The identity anchor index: `daemon.identities.<identityHash>` -> the FIRST namespace claimed here with that
+ * identityHash. Written in the same kernel step as that claim and saved in the same snapshot, so it lives in the
+ * monad's authoritative persisted state -- never in the claim files, which are a projection that can go missing.
+ *
+ * An identityHash is public and a v1 proof cannot show that the signer holds the seed behind it, so it is bound to
+ * this first namespace: a second claim declaring it would otherwise inherit everything granted to that identity
+ * elsewhere (gateway authority, group ownership, netget admin sessions). Further namespaces for the same identity
+ * need an identity-link signed by the ANCHOR's claim key -- never by some other claim that happens to carry the hash.
  */
-export function findClaimByIdentity(identityHash: string, exceptNamespace = ""): ClaimRecord | undefined {
-  const wanted = String(identityHash || "").trim();
-  if (!wanted) return undefined;
-  const except = normalizeNamespace(exceptNamespace);
-  // The kernel does not enumerate a branch (a read of `daemon.claims` is undefined), so the candidates come from the
-  // persistent claim files every claim writes, and each one counts only while the kernel still holds that claim with
-  // that identityHash.
-  for (const { claim } of listPersistentClaims()) {
-    if (String(claim.identityHash || "") !== wanted) continue;
-    const namespace = normalizeNamespace(String(claim.namespace || ""));
-    if (!namespace || namespace === except) continue;
-    const record = getClaim(namespace);
-    if (record && String(record.identityHash || "") === wanted) return record;
-  }
-  return undefined;
+export const IDENTITIES_BRANCH = "daemon.identities";
+const CLAIMS_PREFIX = "daemon.claims.";
+const SAFE_IDENTITY_SEGMENT = /^[A-Za-z0-9_-]{1,160}$/;
+
+function identityAnchorPath(identityHash: string): string | null {
+  return SAFE_IDENTITY_SEGMENT.test(identityHash) ? `${IDENTITIES_BRANCH}.${identityHash}` : null;
 }
 
-/** See IdentityLinkProof: the existing holder's claim key signs this exact new claim (namespace + proof key). */
-function verifyIdentityLink(input: NamespaceClaimInput, toNamespace: string, identityHash: string): boolean {
+type IdentityAnchorRecord = { namespace: string; since: number };
+
+function readIndexedAnchor(identityHash: string): ClaimRecord | undefined {
+  const at = identityAnchorPath(identityHash);
+  if (!at) return undefined;
+  const entry = (getKernel() as unknown as (rawPath: string) => unknown)(at) as IdentityAnchorRecord | undefined | null;
+  const namespace = entry && typeof entry === "object" ? normalizeNamespace(String(entry.namespace || "")) : "";
+  if (!namespace) return undefined;
+  const record = getClaim(namespace);
+  return record && record.identityHash === identityHash ? record : undefined;
+}
+
+/**
+ * Claims written before the index existed: derived from the kernel's own memory log (the persisted snapshot), not
+ * from claim files. Among the claims the kernel still holds with this identityHash, the anchor is the earliest
+ * (createdAt is set by this monad, never by the claimant); ties break by namespace so the answer is stable.
+ */
+function deriveAnchorFromKernel(identityHash: string): ClaimRecord | undefined {
+  const seen = new Set<string>();
+  let best: ClaimRecord | undefined;
+  for (const entry of getKernelMemoryLog()) {
+    const path = String(entry?.path || "");
+    if (!path.startsWith(CLAIMS_PREFIX)) continue;
+    const key = path.slice(CLAIMS_PREFIX.length).split(".")[0];
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const record = kernelGet(`${CLAIMS_PREFIX}${key}`);
+    if (!record || record.identityHash !== identityHash) continue;
+    const namespace = normalizeNamespace(String(record.namespace || ""));
+    if (!namespace || claimPath(namespace) !== `${CLAIMS_PREFIX}${key}`) continue;
+    if (
+      !best ||
+      Number(record.createdAt) < Number(best.createdAt) ||
+      (Number(record.createdAt) === Number(best.createdAt) && namespace < best.namespace)
+    ) best = record;
+  }
+  return best;
+}
+
+/** The claim that anchors `identityHash` here (see IDENTITIES_BRANCH), read from kernel state; undefined if none. */
+export function getIdentityAnchor(identityHash: string): ClaimRecord | undefined {
+  const wanted = String(identityHash || "").trim();
+  if (!wanted) return undefined;
+  return readIndexedAnchor(wanted) ?? deriveAnchorFromKernel(wanted);
+}
+
+/**
+ * See IdentityLinkProof: the ANCHOR's claim key signs this exact new claim (namespace + proof key). A link from any
+ * other namespace -- including an older duplicate that carries the same identityHash -- is refused. A holder whose
+ * authority is not its v1 claim key (an agent-only claim records `authority`) cannot link with that key at all: its
+ * new namespaces go through its own authority, so a v1 key can never open a side door around it.
+ */
+function verifyIdentityLink(input: NamespaceClaimInput, toNamespace: string, anchor: ClaimRecord): boolean {
   const link = input.link;
   if (!link || typeof link !== "object") return false;
   const fromNamespace = normalizeNamespace(String(link.fromNamespace || ""));
   const timestamp = Number(link.timestamp);
   const toPublicKey = String(input.proof?.publicKey || "").trim();
   if (!fromNamespace || fromNamespace === toNamespace || !toPublicKey) return false;
+  if (fromNamespace !== normalizeNamespace(anchor.namespace)) return false;
+  if ((anchor as { authority?: unknown }).authority != null) return false;
   if (!Number.isFinite(timestamp) || !enforceClaimProofWindow(timestamp)) return false;
-  const holder = getClaim(fromNamespace);
-  if (!holder || holder.identityHash !== identityHash || !holder.publicKey) return false;
-  const message = normalizeProofMessage({ op: "identity-link", identityHash, fromNamespace, toNamespace, toPublicKey, timestamp });
+  if (!anchor.publicKey) return false;
+  const message = normalizeProofMessage({
+    op: "identity-link", identityHash: anchor.identityHash, fromNamespace, toNamespace, toPublicKey, timestamp,
+  });
   try {
-    return crypto.verify(null, Buffer.from(message), crypto.createPublicKey(holder.publicKey), Buffer.from(String(link.signature || ""), "base64url"));
+    return crypto.verify(null, Buffer.from(message), crypto.createPublicKey(anchor.publicKey), Buffer.from(String(link.signature || ""), "base64url"));
   } catch {
     return false;
   }
@@ -353,9 +402,11 @@ export async function claimNamespace(input: NamespaceClaimInput): Promise<ClaimN
 
   const exists = getClaim(namespace);
   if (exists) return { ok: false, error: "NAMESPACE_TAKEN" };
-  if (findClaimByIdentity(identityHash, namespace) && !verifyIdentityLink(input, namespace, identityHash)) {
+  const anchor = getIdentityAnchor(identityHash);
+  if (anchor && !verifyIdentityLink(input, namespace, anchor)) {
     return { ok: false, error: "IDENTITY_TAKEN" };
   }
+  const anchorAt = anchor ? null : identityAnchorPath(identityHash);
 
   const now = Date.now();
   let persistentClaim: PersistentClaimSummary;
@@ -378,11 +429,13 @@ export async function claimNamespace(input: NamespaceClaimInput): Promise<ClaimN
     };
 
     kernelSet(claimPath(namespace), record);
+    if (anchorAt) kernelSet(anchorAt, { namespace, since: now } satisfies IdentityAnchorRecord);
     persistentClaim = writePersistentClaimBundle(bundle);
     materializeProjectedNamespaceClaim(namespace, now);
     saveSnapshot();
   } catch (error) {
     try { kernelSet(claimPath(namespace), undefined); } catch { }
+    if (anchorAt) try { kernelSet(anchorAt, undefined); } catch { }
 
     const code = error instanceof Error ? error.message : String(error);
     if (code === "CLAIM_KEYPAIR_MISMATCH") return { ok: false, error: "CLAIM_KEYPAIR_MISMATCH" };

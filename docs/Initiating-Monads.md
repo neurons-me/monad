@@ -43,7 +43,8 @@ Netget stores the entry in memory with a TTL of `4 × heartbeatMs`. If the heart
 | `ME_NAMESPACE` | — | Canonical rootspace name (e.g. `suis-macbook-air.local`) |
 | `MONAD_NAME` | — | Human name of this surface instance |
 | `MONAD_PRIVATE_KEY` | — | Ed25519 surface identity key — generate and persist one per instance |
-| `ME_STATE_DIR` | — | Where `snapshot.json` lives (default: `me-state/`) |
+| `ME_STATE_DIR` | — | Where `snapshot.json` lives (default: `me-state/`) — also the default anchor for `self.json` and persistent claim storage when set |
+| `MONAD_CLAIM_DIR` | — | Path to persistent claim storage (default: `env/claims`, or `<ME_STATE_DIR>/claims` when `ME_STATE_DIR` is set) |
 
 ## Multiple monads, one namespace
 

@@ -168,9 +168,25 @@ export function hardenClaimStore(): void {
 }
 
 function getClaimStorePaths(): ClaimStorePaths {
+  // Default claims dir derives from ME_STATE_DIR when the caller has
+  // explicitly opted into an isolated state dir (the standard test/disposable
+  // pattern) -- never from the real ambient `env/claims` in that case. A
+  // disposable monad that sets ME_STATE_DIR but forgets a dedicated
+  // MONAD_CLAIM_DIR previously fell through to the CWD-relative default and
+  // persisted claim JSON + private keys into the real, shared
+  // env/claims/ directory of whatever repo checkout the process happened to
+  // run from (caught 2026-09-30 -- same bug class as the self.json fix in
+  // selfMapping.ts's loadSelfNodeConfig(); see
+  // feedback_disposable_infra_only_for_testing.md). When ME_STATE_DIR is
+  // unset, behavior is byte-for-byte unchanged -- the real ambient monad,
+  // which sets neither var, keeps resolving to "env/claims" exactly as
+  // before.
+  const defaultClaimsDir = process.env.ME_STATE_DIR
+    ? path.join(process.env.ME_STATE_DIR, "claims")
+    : "env/claims";
   const claimsDir = path.resolve(
     process.cwd(),
-    String(process.env.MONAD_CLAIM_DIR || "env/claims"),
+    String(process.env.MONAD_CLAIM_DIR || defaultClaimsDir),
   );
 
   return {

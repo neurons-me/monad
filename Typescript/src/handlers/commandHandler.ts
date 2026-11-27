@@ -3,6 +3,7 @@ import { claimRequestHandler, openRequestHandler } from "../http/claims.js";
 import { claimNamespace, getClaim, openNamespace } from "../claim/records.js";
 import { canonicalizeWritePath, extractLegacyWritePath, isDaemonReservedPath, getMemoriesForNamespace, getNamespaceChainHead, isMalformedWritePath, isNamespaceWriteAuthorized, recordMemory } from "../claim/replay.js";
 import { isKeychainReservedPath } from "../claim/keychain.js";
+import { isNamespaceKeysReservedPath } from "../claim/namespaceKeys.js";
 import { isGatewayAuthorityReservedPath } from "../claim/gatewayAuthority.js";
 import { isNetgetReservedPath } from "../claim/netget.js";
 import { isGatewayRoutingRecordPath, isInternalRequest, isSurfaceTelemetryReservedPath } from "../http/internalToken.js";
@@ -299,6 +300,11 @@ export const rootCommandHandler: express.RequestHandler = async (req, res) => {
   // needed for it, unlike keychain.*/daemon.gateways.*.
   if (isNetgetReservedPath(normalizedCandidatePath) && !claim) {
     return res.status(403).json(createErrorEnvelope(target, { error: "NETGET_PATH_REQUIRES_CLAIM" }));
+  }
+  // keys.* (the namespace's keyring, e.g. keys.namespace.meta.app.id): same rule as netget.* -- refused while the
+  // namespace has no claim, owner-signed like any other data once it has one. claim/namespaceKeys.ts.
+  if (isNamespaceKeysReservedPath(normalizedCandidatePath) && !claim) {
+    return res.status(403).json(createErrorEnvelope(target, { error: "KEYS_PATH_REQUIRES_CLAIM" }));
   }
 
   if (claim) {

@@ -300,6 +300,15 @@ describe("POST /api/v1/commit", () => {
     expect(res.json.error).toBe("NETGET_PATH_REQUIRES_CLAIM");
   });
 
+  it("rejects an unsigned commit event targeting keys.* for a never-claimed namespace (claim/namespaceKeys.ts)", async () => {
+    const caller = await claimTestIdentity(origin, "rhea", "rhea-secret");
+    const res = await commit(origin, caller, [
+      { namespace: "never-claimed-keys.cleaker.me", path: "keys.namespace.meta.app.id", data: "attacker-app-id" },
+    ]);
+    expect(res.status).toBe(403);
+    expect(res.json.error).toBe("KEYS_PATH_REQUIRES_CLAIM");
+  });
+
   it("resending the exact same signed commit fails when its event targets the caller's OWN namespace", async () => {
     const caller = await claimTestIdentity(origin, "riley", "riley-secret");
     const events = [{ namespace: caller.namespace, path: "profile.note", data: "hello" }];

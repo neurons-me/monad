@@ -11,6 +11,7 @@ import { canonicalizeWritePath, getNamespaceChainHead, isDaemonReservedPath, isM
 import { isKeychainReservedPath } from "../claim/keychain.js";
 import { isGatewayAuthorityReservedPath } from "../claim/gatewayAuthority.js";
 import { isNetgetReservedPath } from "../claim/netget.js";
+import { isNamespaceKeysReservedPath } from "../claim/namespaceKeys.js";
 import { isGatewayRoutingRecordPath, isInternalRequest, isSurfaceTelemetryReservedPath } from "../http/internalToken.js";
 import { mayReadGatewayRecords, withoutGatewayRecordRows } from "../http/gatewayRecordDisclosure.js";
 import { isForeignNamespaceCollapsingToRoot, isForeignUsersPrefixWrite } from "../kernel/manager.js";
@@ -183,6 +184,11 @@ export const commitHandler: express.RequestHandler = async (req, res) => {
     const unclaimedNetgetEvent = rawEvents.map(eventPath).find((e) => e && isNetgetReservedPath(e.canonical) && !getClaim(e.namespace));
     if (unclaimedNetgetEvent) {
       return res.status(403).json({ error: "NETGET_PATH_REQUIRES_CLAIM" });
+    }
+    // keys.*: same per-event rule (claim/namespaceKeys.ts).
+    const unclaimedKeysEvent = rawEvents.map(eventPath).find((e) => e && isNamespaceKeysReservedPath(e.canonical) && !getClaim(e.namespace));
+    if (unclaimedKeysEvent) {
+      return res.status(403).json({ error: "KEYS_PATH_REQUIRES_CLAIM" });
     }
 
     const callerIdentityHash = String(body.identityHash || "").trim();

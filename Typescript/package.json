@@ -70,6 +70,7 @@
     "react-dom": "^18.3.1",
     "this.gui": "^4.0.0",
     "this.me": "^4.2.0",
+    "this.url": "^2.0.0",
     "ws": "^8.21.1"
   },
   "devDependencies": {

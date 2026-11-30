@@ -38,7 +38,6 @@ import { recordSurfaceRequest } from "./http/surfaceTelemetry.js";
 import { createFrontendStatic } from "./http/frontend.js";
 import { loadMonadModules, type MonadModulesReport } from "./modules.js";
 import type { NamespaceProviderBoot } from "./http/provider.js";
-import { createFetchSurface } from "./surfaces/fetchSurface.js";
 import { buildProviderBoot, createProviderSurface, type ProviderSurfaceConfig } from "./surfaces/providerSurface.js";
 
 export type MonadApp = express.Express & {
@@ -126,6 +125,19 @@ export async function createMonadApp(options: MonadOptions = {}): Promise<MonadA
   app.monadModules = { loaded: [], failed: [] };
 
   app.set("trust proxy", true);
+  // Reading web pages is this.url's (its local reader: never loopback/metadata, no private network unless allowed,
+  // answers only this machine's own interface). The monad only mounts it -- BEFORE cors(), which would otherwise
+  // approve any origin's preflight -- and only when this runtime is a person's own: MONAD_URL_READER=1. A shared door
+  // (a VM) leaves it off, so it never reads pages for others.
+  if (process.env.MONAD_URL_READER === "1") {
+    // loaded only when asked: a runtime that never turns it on does not need this.url installed
+    const { readerHandler } = await import("this.url/reader");
+    app.use(readerHandler({
+      path: "/url/read",
+      allowPrivate: process.env.MONAD_URL_READER_ALLOW_PRIVATE === "1",
+      origins: String(process.env.MONAD_URL_READER_ORIGINS || "").split(",").map((o) => o.trim()).filter(Boolean),
+    }));
+  }
   app.use(cors());
   app.use(express.json());
 
@@ -176,7 +188,6 @@ export async function createMonadApp(options: MonadOptions = {}): Promise<MonadA
   app.monadModules = await loadMonadModules(app, { monad, config });
   surfaceConfig.modules = app.monadModules.loaded;
   app.use(createProviderSurface(surfaceConfig));
-  app.use(createFetchSurface({ timeoutMs: config.fetchProxyTimeoutMs }));
 
   app.get("/resolve", bridgeHandler);
   app.post("/explain", explainRequestHandler);

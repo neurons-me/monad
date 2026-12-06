@@ -22,6 +22,7 @@ import {
   type SynthesisResult,
   type SynthesisSource,
 } from "../kernel/synthesis.js";
+import { BridgeForwardError, buildForwardUrl, fetchForward, type ForwardResponse } from "./bridgeForward.js";
 import {
   buildBridgeTarget,
   getNamespaceSelectorInfo,
@@ -44,21 +45,16 @@ function synthesisEnabled(): boolean {
   return process.env.MONAD_SYNTHESIS_ENABLED === "1";
 }
 
-function buildForwardUrl(
-  origin: string,
-  forwardPath: string,
-  query: express.Request["query"],
-): URL {
-  const url = new URL(`/${forwardPath}`, origin);
-  for (const [key, value] of Object.entries(query || {})) {
-    if (key === "target" || key === "monad") continue;
-    if (Array.isArray(value)) {
-      for (const item of value) url.searchParams.append(key, String(item));
-      continue;
-    }
-    if (typeof value !== "undefined") url.searchParams.set(key, String(value));
+/** What a forward returned, as the value the bridge reports: parsed JSON, else the (capped) text as a string. */
+function forwardPayload(forward: ForwardResponse): unknown {
+  if (forward.redirected) {
+    return { ok: false, error: "UPSTREAM_REDIRECT_NOT_FOLLOWED", status: forward.status, location: forward.location };
   }
-  return url;
+  return forward.json !== undefined ? forward.json : forward.text;
+}
+
+function errorCode(error: unknown, fallback: string): string {
+  return error instanceof BridgeForwardError ? error.code : fallback;
 }
 
 // Cloud-provider instance-metadata endpoints answer unauthenticated by
@@ -170,29 +166,22 @@ async function forwardCandidate(
   forwardPath: string,
 ): Promise<ForwardResult> {
   const origin = candidate.entry.endpoint.replace(/\/+$/, "");
-  const url = buildForwardUrl(origin, forwardPath, req.query);
   const timeoutMs = Math.max(1, safeNumber(process.env.MONAD_SYNTHESIS_TIMEOUT_MS, 5_000));
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   const startedAt = Date.now();
 
   try {
+    const url = buildForwardUrl(origin, forwardPath, req.query as Record<string, unknown>);
     await assertForwardAllowed(url, isAnnounced(candidate.entry));
-    const response = await fetch(url, buildForwardInit(req, namespace, controller.signal));
+    const forward = await fetchForward(url, buildForwardInit(req, namespace), { timeoutMs });
     const latencyMs = Date.now() - startedAt;
-    const contentType = String(response.headers.get("content-type") || "");
-    let payload: unknown;
-    if (contentType.includes("application/json")) {
-      payload = await response.json();
-    } else {
-      payload = await response.text();
-    }
+    const contentType = forward.contentType;
+    const payload = forwardPayload(forward);
     const payloadOk =
       !payload ||
       typeof payload !== "object" ||
       !("ok" in payload) ||
       (payload as Record<string, unknown>).ok !== false;
-    const sourceOk = response.ok && payloadOk;
+    const sourceOk = !forward.redirected && forward.status >= 200 && forward.status < 300 && payloadOk;
 
     return {
       monad_id: candidate.entry.monad_id,
@@ -204,7 +193,7 @@ async function forwardCandidate(
       ok: sourceOk,
       disclosure: extractPayloadDisclosure(payload, sourceOk),
       latencyMs,
-      status: response.status,
+      status: forward.status,
       contentType,
       payload,
     };
@@ -223,8 +212,6 @@ async function forwardCandidate(
       contentType: "",
       payload: { ok: false, error: error instanceof Error ? error.message : String(error) },
     };
-  } finally {
-    clearTimeout(timeout);
   }
 }
 
@@ -285,11 +272,33 @@ function publicSynthesisSource(source: SynthesisSource) {
 
 export function createBridgeHandler(config: BridgeHandlerConfig): express.RequestHandler {
   return async (req, res) => {
-    const rawTarget = String((req.query as any)?.target || "").trim();
-    const decodedTarget = rawTarget ? decodeURIComponent(rawTarget) : "";
-    const parsed = parseBridgeTarget(decodedTarget);
     const requestHost = resolveTransportHost(req) || config.hostname || "unknown-host";
     const relation = resolveObserverRelation(req);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    // `target` must be one string: qs turns target[]=, target[x]= and repeats into arrays/objects.
+    const rawQueryTarget = (req.query as Record<string, unknown> | undefined)?.target;
+    if (rawQueryTarget !== undefined && typeof rawQueryTarget !== "string") {
+      return res.status(400).json({
+        ok: false,
+        operation: "read",
+        target: buildBridgeTarget(null, requestHost, relation, ""),
+        error: "TARGET_MALFORMED",
+      });
+    }
+    const rawTarget = String(rawQueryTarget || "").trim();
+    let decodedTarget = "";
+    try {
+      decodedTarget = rawTarget ? decodeURIComponent(rawTarget) : "";
+    } catch {
+      // A malformed %-sequence used to throw outside any try in this async handler (H6).
+      return res.status(400).json({
+        ok: false,
+        operation: "read",
+        target: buildBridgeTarget(null, requestHost, relation, ""),
+        error: "TARGET_MALFORMED",
+      });
+    }
+    const parsed = parseBridgeTarget(decodedTarget);
 
     if (!parsed) {
       return res.status(400).json({
@@ -334,24 +343,22 @@ export function createBridgeHandler(config: BridgeHandlerConfig): express.Reques
         try {
           // Not reachable through parseBridgeTarget today (it strips the selector brackets), but it fetches a URL
           // the caller wrote: it gets the same destination check as an announced endpoint.
-          await assertForwardAllowed(new URL(selectorInfo.webTarget), true);
-          const response = await fetch(selectorInfo.webTarget, { method: "GET" });
-          const contentType = String(response.headers.get("content-type") || "text/html; charset=utf-8");
-          const wantsJson = String(req.headers.accept || "").includes("application/json");
-          const bodyText = await response.text();
-
-          if (!wantsJson) {
-            res.setHeader("Content-Type", contentType);
-            return res.status(response.status).send(bodyText);
+          const webUrl = new URL(selectorInfo.webTarget);
+          if (webUrl.protocol !== "http:" && webUrl.protocol !== "https:") {
+            throw new BridgeForwardError("FORWARD_ORIGIN_INVALID", webUrl.protocol);
           }
-
-          return res.status(response.status).json({
+          await assertForwardAllowed(webUrl, true);
+          // Same outbound rules as a mesh forward: no redirects, timeout, size cap, and the body only ever travels
+          // as a string inside a JSON envelope (never served with the upstream's Content-Type).
+          const forward = await fetchForward(webUrl, { method: "GET" });
+          return res.status(200).json({
             ...createEnvelope(webTarget, {
               value: {
                 url: selectorInfo.webTarget,
-                status: response.status,
-                contentType,
-                body: bodyText,
+                status: forward.status,
+                contentType: forward.contentType,
+                body: forward.redirected ? null : forward.text,
+                ...(forward.redirected ? { redirect: forward.location } : {}),
                 overlay: parsed.pathDot || "",
               },
             }),
@@ -360,7 +367,7 @@ export function createBridgeHandler(config: BridgeHandlerConfig): express.Reques
         } catch (error) {
           return res.status(502).json({
             ...createErrorEnvelope(webTarget, {
-              error: "WEB_FETCH_FAILED",
+              error: errorCode(error, "WEB_FETCH_FAILED"),
               detail: error instanceof Error ? error.message : String(error),
             }),
             dispatch,
@@ -607,18 +614,30 @@ export function createBridgeHandler(config: BridgeHandlerConfig): express.Reques
         console.log("[scoring]", JSON.stringify(logEntry));
       }
 
-      const url = buildForwardUrl(origin, forwardPath, req.query);
+      let url: URL;
+      try {
+        url = buildForwardUrl(origin, forwardPath, req.query as Record<string, unknown>);
+      } catch (error) {
+        return res.status(400).json({
+          ok: false,
+          operation: "read",
+          target: bridgeTarget,
+          error: errorCode(error, "FORWARD_REFUSED"),
+          detail: error instanceof Error ? error.message : String(error),
+        });
+      }
       await assertForwardAllowed(url, isAnnounced(selection?.entry));
 
-      const response = await fetch(url, buildForwardInit(req, parsed.namespace));
+      const forward = await fetchForward(url, buildForwardInit(req, parsed.namespace));
+      const forwardOk = !forward.redirected && forward.status >= 200 && forward.status < 300;
 
       const elapsed = Date.now() - fetchStart;
-      console.log(`[bridge] ${req.method} ${url} → ${response.status} (${elapsed}ms)`);
+      console.log(`[bridge] ${req.method} ${url} → ${forward.status} (${elapsed}ms)`);
 
       if (selection) {
-        recordForwardResult(selection.entry.monad_id, parsed.namespace, elapsed, response.ok);
+        recordForwardResult(selection.entry.monad_id, parsed.namespace, elapsed, forwardOk);
         if (decisionId) {
-          correlateOutcome(decisionId, elapsed, response.ok);
+          correlateOutcome(decisionId, elapsed, forwardOk);
         }
       }
 
@@ -637,9 +656,20 @@ export function createBridgeHandler(config: BridgeHandlerConfig): express.Reques
           }
         : {};
 
-      const contentType = String(response.headers.get("content-type") || "");
-      if (contentType.includes("application/json")) {
-        const payload = await response.json();
+      if (forward.redirected) {
+        return res.status(502).json({
+          ok: false,
+          operation: "read",
+          target: bridgeTarget,
+          error: "UPSTREAM_REDIRECT_NOT_FOLLOWED",
+          upstream: { status: forward.status, location: forward.location },
+          ...(selectorDispatch ? { dispatch: selectorDispatch } : {}),
+          ...meshMeta,
+        });
+      }
+
+      if (forward.json !== undefined) {
+        const payload = forward.json;
         // payload.target (when present) is the UPSTREAM monad's own target
         // metadata, carrying the real value nested at target.value (see
         // envelope.ts's nestResponseFields). Spreading payload and then
@@ -657,18 +687,26 @@ export function createBridgeHandler(config: BridgeHandlerConfig): express.Reques
                 ...(selectorDispatch ? { dispatch: selectorDispatch } : {}),
                 ...meshMeta,
               }
-            : { ok: response.ok, operation: "read", target: bridgeTarget, value: payload, ...(selectorDispatch ? { dispatch: selectorDispatch } : {}), ...meshMeta };
-        return res.status(response.status).json(patched);
+            : { ok: forwardOk, operation: "read", target: bridgeTarget, value: payload, ...(selectorDispatch ? { dispatch: selectorDispatch } : {}), ...meshMeta };
+        return res.status(forward.status).json(patched);
       }
 
-      const text = await response.text();
-      return res.status(response.status).send(text);
-    } catch (error) {
-      return res.status(500).json({
+      // Not JSON: the body travels as a string inside the envelope, never as the response body (H5).
+      return res.status(forward.status).json({
         ok: false,
         operation: "read",
         target: bridgeTarget,
-        error: "BRIDGE_FETCH_FAILED",
+        error: "UPSTREAM_NOT_JSON",
+        upstream: { status: forward.status, contentType: forward.contentType, body: forward.text },
+        ...(selectorDispatch ? { dispatch: selectorDispatch } : {}),
+        ...meshMeta,
+      });
+    } catch (error) {
+      return res.status(error instanceof BridgeForwardError ? 502 : 500).json({
+        ok: false,
+        operation: "read",
+        target: bridgeTarget,
+        error: errorCode(error, "BRIDGE_FETCH_FAILED"),
         detail: error instanceof Error ? error.message : String(error),
       });
     }

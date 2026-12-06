@@ -1,4 +1,5 @@
 import os from "os";
+import net from "net";
 import path from "path";
 import { existsSync } from "fs";
 import { rebuildProjectedNamespaceClaims } from "./claim/records.js";
@@ -23,6 +24,11 @@ export type MonadLogger = Pick<Console, "log" | "warn" | "error">;
 
 export interface MonadOptions {
   port?: string | number;
+  /**
+   * Address the HTTP server binds. Default 127.0.0.1: the monad is reached through netget (nginx proxies to
+   * loopback), never directly. Set MONAD_LISTEN_HOST (or this option) to another address only on purpose.
+   */
+  listenHost?: string;
   hostname?: string;
   cwd?: string;
   env?: NodeJS.ProcessEnv;
@@ -70,6 +76,8 @@ export interface MonadRuntimeConfig {
   cwd: string;
   env: NodeJS.ProcessEnv;
   port: string | number;
+  /** Address the HTTP server binds (resolveListenHost). */
+  listenHost: string;
   nodeHostname: string;
   nodeDisplayName: string;
   fetchProxyTimeoutMs: number;
@@ -153,11 +161,27 @@ function resolveEnvValue(
   return env[envKey];
 }
 
+export const DEFAULT_LISTEN_HOST = "127.0.0.1";
+
+/**
+ * The address the monad's HTTP server binds. Loopback unless told otherwise: on a shared or public host every route
+ * of the monad (control, bulk reads, the bridge) would otherwise be reachable directly, bypassing netget. Only a
+ * literal IP or `localhost` is accepted; anything else is a configuration error, not a silent fallback.
+ */
+export function resolveListenHost(value: string | undefined | null): string {
+  const raw = String(value ?? "").trim();
+  if (!raw) return DEFAULT_LISTEN_HOST;
+  if (raw === "localhost") return raw;
+  if (net.isIP(raw.replace(/^\[|\]$/g, ""))) return raw.replace(/^\[|\]$/g, "");
+  throw new Error(`MONAD_LISTEN_HOST must be an IP address or "localhost", got ${JSON.stringify(raw)}`);
+}
+
 export function resolveMonadRuntimeConfig(options: MonadOptions = {}): MonadRuntimeConfig {
   const sourceEnv = options.env || process.env;
   const env = process.env;
   const cwd = path.resolve(options.cwd || process.cwd());
   const port = options.port || sourceEnv.PORT || 8161;
+  const listenHost = resolveListenHost(options.listenHost ?? sourceEnv.MONAD_LISTEN_HOST);
   const nodeHostname = options.hostname || sourceEnv.MONAD_SELF_HOSTNAME || os.hostname();
   const fetchProxyTimeoutMs = Number(options.fetchProxyTimeoutMs || sourceEnv.MONAD_FETCH_TIMEOUT_MS || 15000);
 
@@ -175,6 +199,7 @@ export function resolveMonadRuntimeConfig(options: MonadOptions = {}): MonadRunt
   });
 
   writeEnv(env, "PORT", port);
+  writeEnv(env, "MONAD_LISTEN_HOST", listenHost);
   writeEnv(env, "SEED", resolveEnvValue(options, sourceEnv, "seed", "SEED") || sourceEnv.ME_SEED);
   writeEnv(env, "ME_NAMESPACE", resolveEnvValue(options, sourceEnv, "namespace", "ME_NAMESPACE"));
   writeEnv(env, "ME_STATE_DIR", resolveEnvValue(options, sourceEnv, "stateDir", "ME_STATE_DIR"));
@@ -213,6 +238,7 @@ export function resolveMonadRuntimeConfig(options: MonadOptions = {}): MonadRunt
   return {
     cwd,
     env,
+    listenHost,
     port,
     nodeHostname,
     nodeDisplayName: `${nodeHostname}:${port}`,

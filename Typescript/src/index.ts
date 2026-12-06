@@ -112,7 +112,7 @@ export async function startMonad(options: StartMonadOptions = {}): Promise<Start
 
   const logger = resolveLogger(options.logger);
   let netgetRegistration: MonadNetGetRegistration | null = null;
-  const server = app.listen(config.port, () => {
+  const server = app.listen(Number(config.port), config.listenHost, () => {
     if (logger) printStartupBanner(app.monad, logger);
     netgetRegistration = startNetGetMonadRegistration(app.monad, logger);
     if (netgetRegistration && logger) {
@@ -137,6 +137,12 @@ export async function startMonad(options: StartMonadOptions = {}): Promise<Start
   // MONAD_ANNOUNCE_INTERVAL_MS (default 30000)
   const surfaceUrl = process.env.MONAD_SURFACE_URL || "";
   if (selfMonadId && surfaceUrl) {
+    if (logger && /^(127\.|::1$|localhost$)/.test(config.listenHost)) {
+      logger.warn(
+        `[monad] announcing to ${surfaceUrl} while listening on ${config.listenHost} only: the announced endpoint ` +
+          `(${config.selfNodeConfig?.endpoint || "?"}) must be something that fronts this monad, or set MONAD_LISTEN_HOST.`,
+      );
+    }
     const intervalMs = Math.max(10_000, parseInt(process.env.MONAD_ANNOUNCE_INTERVAL_MS || "30000", 10));
 
     // Announce on startup (after server is listening), then on interval.

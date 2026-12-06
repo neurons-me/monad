@@ -48,8 +48,14 @@ export const explainRequestHandler: express.RequestHandler = async (req, res) =>
 };
 
 // POST /inspect — generic kernel inspection (recent memories, etc).
+// The whole kernel's inspection is an operator view of the machine, not a read of anyone's namespace: it answers
+// only the monad's own internal callers (the internal token), never a request that arrived through a door
+// (Architecture.md §4 M2).
 export const inspectRequestHandler: express.RequestHandler = async (req, res) => {
   const target = normalizeHttpRequestToMeTarget(req);
+  if (!mayReadGatewayRecords(req)) {
+    return res.status(403).json(createErrorEnvelope(target, { error: "INSPECT_FORBIDDEN" }));
+  }
   const body = (req.body ?? {}) as Record<string, unknown>;
   const last = Number.isFinite(Number(body.last)) ? Number(body.last) : undefined;
 

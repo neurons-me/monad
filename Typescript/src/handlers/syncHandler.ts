@@ -287,14 +287,23 @@ export const commitHandler: express.RequestHandler = async (req, res) => {
 // (publicKey, etc.) -- identityHash is already a public
 // fingerprint (shown in the UI, meant to be shared), so confirming a
 // namespace/identityHash pair leaks nothing that wasn't already public.
+// GET /api/v1/sync answers every memory of any namespace it is asked about. Nothing in the request shows that the
+// caller may read that namespace, so it answers only the monad's own internal callers (Architecture.md §4 M2); a
+// namespace-owner sync for peers belongs with signed requests (P4), not with an open query parameter.
+export const SYNC_MAX_LIMIT = 2000;
+
 export const syncEventsHandler: express.RequestHandler = async (req, res) => {
+  if (!isInternalRequest(req)) {
+    return res.status(403).json({ error: "SYNC_FORBIDDEN" });
+  }
   try {
     const namespace = String(req.query.namespace || "").trim().toLowerCase();
     const since = Number(req.query.since || 0);
     if (!namespace) return res.status(400).json({ error: "Missing namespace" });
     const username = String(req.query.username || "");
     const fingerprint = String(req.query.fingerprint || "");
-    const limit = Number(req.query.limit || 2000);
+    const requested = Number(req.query.limit || SYNC_MAX_LIMIT);
+    const limit = Number.isFinite(requested) && requested > 0 ? Math.min(Math.floor(requested), SYNC_MAX_LIMIT) : SYNC_MAX_LIMIT;
     const events = (username && fingerprint
       ? listHostMemoryHistory(namespace, username, fingerprint, limit)
       : listSemanticMemoriesByNamespace(namespace, { limit })

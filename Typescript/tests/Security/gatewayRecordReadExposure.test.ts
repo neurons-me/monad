@@ -240,12 +240,14 @@ describe("anonymous reads never carry a gateway record value", () => {
 
 describe("what still works", () => {
   it("an anonymous read still shows ordinary public values, in every representation", async () => {
-    for (const p of ["/blocks", "/blockchain", `/api/v1/sync?namespace=netget.${ROOT}`, "/profile/bio", "/profile"]) {
+    for (const p of ["/blocks", "/blockchain", "/profile/bio", "/profile"]) {
       const out = await call("GET", p, { host: `netget.${ROOT}` });
       assert.ok(out.text.includes("public-bio-visible"), `${p}: ${out.status} ${out.text.slice(0, 300)}`);
     }
-    const insp = await call("POST", "/inspect", { host: ROOT, body: {} });
-    assert.ok(insp.text.includes("public-bio-visible"));
+    // Since 2026-12-04 (Architecture.md §4 M2) the bulk reads answer only the monad's internal callers: an anonymous
+    // sync or inspection is refused outright (tests/Security/bridgeP0.test.ts covers the internal path).
+    assert.equal((await call("GET", `/api/v1/sync?namespace=netget.${ROOT}`, { host: `netget.${ROOT}` })).status, 403);
+    assert.equal((await call("POST", "/inspect", { host: ROOT, body: {} })).status, 403);
   });
 
   it("a record path is answered closed whether a record exists there or not (no existence oracle)", async () => {

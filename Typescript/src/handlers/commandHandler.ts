@@ -103,12 +103,13 @@ export const meCommandHandler: express.RequestHandler = async (req, res) => {
 
     if (!out.ok) return res.status(claimStatusCode(out.error)).json(createErrorEnvelope(target, { error: out.error }));
 
-    return res.status(201).json(createEnvelope(target, {
+    return res.status(out.alreadyClaimed ? 200 : 201).json(createEnvelope(target, {
       namespace: out.record.namespace,
       identityHash: out.record.identityHash,
       publicKey: out.record.publicKey,
       createdAt: out.record.createdAt,
       persistentClaim: out.persistentClaim,
+      ...(out.alreadyClaimed ? { alreadyClaimed: true } : {}),
     }));
   }
 
@@ -168,12 +169,13 @@ const rootCompatClaimHandler: express.RequestHandler = async (req, res) => {
     return res.status(claimStatusCode(out.error)).json(createErrorEnvelope(target, { error: out.error }));
   }
 
-  return res.status(201).json(createEnvelope(target, {
+  return res.status(out.alreadyClaimed ? 200 : 201).json(createEnvelope(target, {
     namespace: out.record.namespace,
     identityHash: out.record.identityHash,
     publicKey: out.record.publicKey,
     createdAt: out.record.createdAt,
     persistentClaim: out.persistentClaim,
+    ...(out.alreadyClaimed ? { alreadyClaimed: true } : {}),
   }));
 };
 

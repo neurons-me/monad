@@ -160,7 +160,9 @@ export const claimRequestHandler: express.RequestHandler = async (req, res) => {
   }
 
   const timestamp = Date.now();
-  seedClaimNamespaceSemantics({
+  // The same proven key asked again (its first answer was lost): the claim stands as it was, the profile it seeded
+  // is not written over.
+  if (!out.alreadyClaimed) seedClaimNamespaceSemantics({
     namespace: out.record.namespace,
     username: profile.username,
     name: profile.name,
@@ -170,6 +172,16 @@ export const claimRequestHandler: express.RequestHandler = async (req, res) => {
     timestamp,
   });
 
+  if (out.alreadyClaimed) {
+    return res.status(200).json(createEnvelope(target, {
+      namespace: out.record.namespace,
+      identityHash: out.record.identityHash,
+      publicKey: out.record.publicKey,
+      createdAt: out.record.createdAt,
+      persistentClaim: out.persistentClaim,
+      alreadyClaimed: true,
+    }));
+  }
   return res.status(201).json(createEnvelope(target, {
     namespace: out.record.namespace,
     identityHash: out.record.identityHash,

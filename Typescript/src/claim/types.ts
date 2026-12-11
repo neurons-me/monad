@@ -77,7 +77,7 @@ export type PersistentClaimSummary = {
 };
 
 export type ClaimNamespaceResult =
-  | { ok: true; record: ClaimRecord; persistentClaim: PersistentClaimSummary }
+  | { ok: true; record: ClaimRecord; persistentClaim: PersistentClaimSummary; /** the same proven key asked again: nothing was written */ alreadyClaimed?: true }
   | {
       ok: false;
       error:

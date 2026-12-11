@@ -5,6 +5,7 @@ import { saveSnapshot } from "../kernel/manager.js";
 import {
   buildPersistentClaimBundle,
   listPersistentClaims,
+  loadPersistentClaim,
   verifyPersistentClaim,
   writePersistentClaimBundle,
 } from "./manager.js";
@@ -447,7 +448,18 @@ export async function claimNamespace(input: NamespaceClaimInput): Promise<ClaimN
   if (!resolved.ok) return { ok: false, error: resolved.error };
 
   const exists = getClaim(namespace);
-  if (exists) return { ok: false, error: "NAMESPACE_TAKEN" };
+  if (exists) {
+    // The same claim asked again: the answer to the first one was lost (a slow server, a dropped connection) and the
+    // client asks once more with a fresh proof of the SAME key. That is not a second owner: it is the owner, proven,
+    // so the answer is the claim that already exists -- nothing is written, re-seeded or re-issued. Anything else
+    // (another identity, or the same identityHash proven with a different key) is still NAMESPACE_TAKEN.
+    const provenKey = resolved.ok ? resolved.publicKeyPem : "";
+    if (identityHash && exists.identityHash === identityHash && provenKey && exists.publicKey === provenKey) {
+      const summary = loadPersistentClaim(namespace);
+      if (summary) return { ok: true, record: exists, persistentClaim: summary, alreadyClaimed: true };
+    }
+    return { ok: false, error: "NAMESPACE_TAKEN" };
+  }
   const resolution = resolveIdentityAnchor(identityHash);
   if (resolution.kind === "ambiguous") {
     console.warn(`[claims] identity ${identityHash.slice(0, 12)}… has contradictory anchors (${resolution.reason}); claim refused`);

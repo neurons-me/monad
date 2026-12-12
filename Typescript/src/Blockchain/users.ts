@@ -78,8 +78,8 @@ export function getUsersForRootNamespace(rootNamespaceInput: string): UserRow[] 
     if (!username || seen.has(username)) continue;
     seen.add(username);
 
-    const ptr = record as { __ptr?: unknown } | null;
-    const projectedNamespace = String(ptr?.__ptr || "").trim().toLowerCase()
+    const entry = record as { namespace?: unknown } | null;
+    const projectedNamespace = String(entry?.namespace || "").trim().toLowerCase()
       || composeProjectedNamespace(username, rootNamespace);
     const claim = projectedNamespace ? getClaim(projectedNamespace) : undefined;
     const metadata = record || {};

@@ -104,7 +104,7 @@ describe('SessionOrchestrator: Memory Replay', () => {
         path: 'settings.theme',
         expression: 'dark',
         value: 'dark',
-        operator: '=',    // "=" means set (not append or increment)
+        operator: null,   // a plain set (this.me 5: a bare "=" row is a legacy record, kept as historical)
         hash: 'h1',       // in production this would be a real content hash
         timestamp: 1,     // earlier timestamp → replayed first
       },
@@ -112,7 +112,7 @@ describe('SessionOrchestrator: Memory Replay', () => {
         path: 'settings.font',
         expression: 'mono',
         value: 'mono',
-        operator: '=',
+        operator: null,
         hash: 'h2',
         timestamp: 2,     // later timestamp → replayed second
       },
@@ -124,5 +124,11 @@ describe('SessionOrchestrator: Memory Replay', () => {
     // Verify reconstructed state matches what was in the log
     expect((me as any)('settings.theme')).toBe('dark');
     expect((me as any)('settings.font')).toBe('mono');
+
+    // A pre-5.0 "=" row stored a value without its declaration: this.me 5 keeps it as historical, never as live
+    // state (accepted for the existing logs: those values are not served again).
+    const legacy = new ME('test-seed-commitsync-legacy');
+    legacy.replayMemories([{ path: 'settings.theme', expression: 'dark', value: 'dark', operator: '=', hash: 'h1', timestamp: 1 }] as any);
+    expect((legacy as any)('settings.theme')).toBeUndefined();
   });
 });

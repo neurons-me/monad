@@ -47,9 +47,12 @@ export type ResolveHostToMeUriResult =
  * undefined function somewhere later.
  */
 export const REQUIRED_ME = {
-  version: "4.2.0",
-  feature: "runtime-declared spaces",
+  version: "5.0.0",
+  feature: "runtime-declared spaces, public projection",
   capabilities: ["validateKnownSpaces", "parseMeSpaceUri", "tryParseMeSpaceUri"],
+  // Methods of the kernel instance (the default export's prototype). projectPublic is what every public read answers
+  // from (claim/memoryStore.ts readPublicBranchForNamespace): the kernel's own view for a reader without a key.
+  instanceMethods: ["projectPublic"],
 } as const;
 
 /** The installed this.me cannot do what this monad needs. A different fault from a bad configuration. */
@@ -71,8 +74,12 @@ export class IncompatibleMeError extends Error {
  * a monad that happens to declare nothing today is still running against the wrong kernel.
  */
 export function assertMeCapabilities(me: Record<string, unknown> = ThisMe as unknown as Record<string, unknown>): void {
-  const missing = REQUIRED_ME.capabilities.filter((name) => typeof me[name] !== "function");
-  if (missing.length > 0) throw new IncompatibleMeError([...missing]);
+  const missing: string[] = REQUIRED_ME.capabilities.filter((name) => typeof me[name] !== "function");
+  const proto = (me.default as { prototype?: Record<string, unknown> } | undefined)?.prototype;
+  for (const name of REQUIRED_ME.instanceMethods) {
+    if (typeof proto?.[name] !== "function") missing.push(`ME#${name}`);
+  }
+  if (missing.length > 0) throw new IncompatibleMeError(missing);
 }
 
 /**

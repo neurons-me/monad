@@ -338,6 +338,49 @@ export function readSemanticBranchForNamespace(namespaceInput: string, pathInput
   return getDeepValue(tree, path);
 }
 
+/**
+ * What a reader without a key may see at a namespace path, answered by the kernel itself (this.me projectPublic):
+ * secret scopes, what lives under them and declarations the kernel holds back are left out by the kernel, not by
+ * filtering log rows here. Used by every public read (http/pathResolver.ts). No fallback to the log rows: a kernel
+ * without projectPublic is refused at startup (runtime/hostResolver.ts REQUIRED_ME).
+ *
+ * The internal readers (keychain, gateway authority, apps, groups) keep readSemanticBranchForNamespace: they decide
+ * permissions and must not be answered from the public view.
+ */
+export function readPublicBranchForNamespace(namespaceInput: string, pathInput: string): unknown {
+  const namespace = String(namespaceInput || "").trim().toLowerCase();
+  const path = String(pathInput || "").split(".").filter(Boolean).join(".");
+  if (!namespace || !path) return undefined;
+
+  const kernel = getKernel() as unknown as { projectPublic(path: string): unknown };
+  const isRoot = namespaceToKernelPrefix(namespace) === "";
+
+  // The root's handle directory: users.<handle> holds each handle's entry ({ namespace }), and under it lives that
+  // handle's own namespace, which is read through that namespace, never through the root. So the root answers the
+  // entry only (the kernel's exact value at users.<handle>), and nothing for a handle without one.
+  if (isRoot && path === "users") {
+    const listed = kernel.projectPublic("users");
+    if (!isPlainObject(listed)) return undefined;
+    const directory: Record<string, unknown> = {};
+    for (const handle of Object.keys(listed)) {
+      const entry = directoryEntry(kernel.projectPublic(`users.${handle}`));
+      if (entry) directory[handle] = entry;
+    }
+    return Object.keys(directory).length > 0 ? directory : undefined;
+  }
+  if (isRoot && /^users\.[^.]+$/.test(path)) {
+    return directoryEntry(kernel.projectPublic(path));
+  }
+
+  return kernel.projectPublic(kernelPathFor(namespace, path));
+}
+
+/** A handle directory entry is `{ namespace: string }`; anything else at users.<handle> is not one. */
+function directoryEntry(value: unknown): { namespace: string } | undefined {
+  if (!isPlainObject(value) || typeof value.namespace !== "string" || !value.namespace) return undefined;
+  return { namespace: value.namespace };
+}
+
 export function readSemanticValueForNamespace(namespaceInput: string, pathInput: string): unknown {
   return kernelRead(namespaceInput, pathInput);
 }

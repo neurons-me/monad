@@ -134,7 +134,7 @@ describe("an incompatible this.me is its own failure, and is declared as a depen
     }
     expect(caught).toBeInstanceOf(IncompatibleMeError);
     const error = caught as IncompatibleMeError;
-    expect(error.missing).toEqual(["tryParseMeSpaceUri"]);
+    expect(error.missing).toEqual(["tryParseMeSpaceUri", "ME#projectPublic"]);
     expect(error.message).toContain(`this.me >= ${REQUIRED_ME.version}`);
     expect(error.message).toContain("tryParseMeSpaceUri");
     expect(error.message).toMatch(/Update this\.me together with monad\.ai/);

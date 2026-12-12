@@ -17,9 +17,9 @@ export type LedgerBlockRow = {
 };
 
 function resolveProjectedNamespaceFromRootMemory(row: SemanticMemoryRow): string {
-  const ptr = row.data as { __ptr?: unknown } | null;
-  const fromPtr = String(ptr?.__ptr || "").trim().toLowerCase();
-  if (fromPtr) return normalizeNamespaceIdentity(fromPtr);
+  const entry = row.data as { namespace?: unknown } | null;
+  const fromEntry = String(entry?.namespace || "").trim().toLowerCase();
+  if (fromEntry) return normalizeNamespaceIdentity(fromEntry);
 
   const match = String(row.path || "").match(/^users\.([a-z0-9_-]+)/i);
   const username = String(match?.[1] || "").trim().toLowerCase();

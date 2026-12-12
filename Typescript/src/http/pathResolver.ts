@@ -1,5 +1,5 @@
 import type express from "express";
-import { readSemanticBranchForNamespace, isPathInSecretScope } from "../claim/memoryStore.js";
+import { readSemanticBranchForNamespace, readPublicBranchForNamespace, isPathInSecretScope } from "../claim/memoryStore.js";
 import { isForeignNamespaceReadCollapsingToRoot, isForeignUsersPrefixWrite } from "../kernel/manager.js";
 import { resolveNamespace } from "./namespace.js";
 import { normalizeHttpRequestToMeTarget } from "./meTarget.js";
@@ -82,7 +82,10 @@ export async function resolveNamespacePathValue(
     return { namespace, path: dotPath, found: false, _classification: "not_found" };
   }
 
-  const read = readSemanticBranchForNamespace(namespace, dotPath);
+  // The public view is the kernel's own (projectPublic); only the internal gateway caller reads the stored tree.
+  const read = options.gatewayRecords
+    ? readSemanticBranchForNamespace(namespace, dotPath)
+    : readPublicBranchForNamespace(namespace, dotPath);
   const semanticResolved = options.gatewayRecords ? read : pruneGatewayRecords(dotPath, read);
   if (typeof semanticResolved !== "undefined") {
     return { namespace, path: dotPath, value: semanticResolved, found: true, _classification: "public" };

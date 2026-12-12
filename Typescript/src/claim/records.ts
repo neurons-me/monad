@@ -181,12 +181,16 @@ function materializeProjectedNamespaceClaim(namespace: string, _timestamp: numbe
 
   if (!hostNamespace || !username) return;
 
-  kernelSet(`daemon.users.${nsKey(hostNamespace)}.${username}`, { __ptr: namespace });
+  // The handle directory entry is a plain value, never a .me pointer: a pointer (operator "__", { __ptr }) at
+  // users.<handle> makes the kernel follow it as a LOCAL dot-path ("ana.cleaker.me" -> ana / cleaker / me), so every
+  // read of users.<handle>.* through the kernel (readPath, projectPublic) answered undefined once the handle was
+  // claimed. The namespace is data here, not a place in this tree.
+  kernelSet(`daemon.users.${nsKey(hostNamespace)}.${username}`, { namespace });
   appendSemanticMemory({
     namespace: hostNamespace,
     path: `users.${username}`,
-    operator: "__",
-    data: { __ptr: namespace },
+    operator: null,
+    data: { namespace },
     timestamp: _timestamp,
   });
 }

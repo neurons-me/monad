@@ -1,7 +1,7 @@
 import type express from "express";
 import { claimRequestHandler, openRequestHandler } from "../http/claims.js";
 import { claimNamespace, getClaim, openNamespace } from "../claim/records.js";
-import { canonicalizeWritePath, extractLegacyWritePath, isDaemonReservedPath, getMemoriesForNamespace, getNamespaceChainHead, isMalformedWritePath, isNamespaceWriteAuthorized, recordMemory } from "../claim/replay.js";
+import { SECRET_SCOPE_LOCAL_ONLY, SECRET_SCOPE_LOCAL_ONLY_DETAIL, isSecretScopeWrite, canonicalizeWritePath, extractLegacyWritePath, isDaemonReservedPath, getMemoriesForNamespace, getNamespaceChainHead, isMalformedWritePath, isNamespaceWriteAuthorized, recordMemory } from "../claim/replay.js";
 import { isKeychainReservedPath } from "../claim/keychain.js";
 import { isNamespaceKeysReservedPath } from "../claim/namespaceKeys.js";
 import { isGatewayAuthorityReservedPath } from "../claim/gatewayAuthority.js";
@@ -194,6 +194,12 @@ export const rootCommandHandler: express.RequestHandler = async (req, res) => {
 
   if (!body || typeof body !== "object") {
     return res.status(400).json(createErrorEnvelope(target, { error: "Expected JSON block in request body" }));
+  }
+
+  // Secret scopes are declared in the client's own .me; this surface never takes the key (replay.ts isSecretScopeWrite).
+  // Refused before anything else reads the body, so nothing of it reaches the log.
+  if (isSecretScopeWrite(body)) {
+    return res.status(400).json(createErrorEnvelope(target, { error: SECRET_SCOPE_LOCAL_ONLY, detail: SECRET_SCOPE_LOCAL_ONLY_DETAIL }));
   }
 
   const namespace = resolveNamespace(req);

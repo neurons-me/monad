@@ -189,6 +189,22 @@ function semanticRowToReplayMemory(row: SemanticMemoryRow): ReplayMemory {
  * logic, while this function (and the real writer) read
  * `netget.delegates` from the nested payload.
  */
+/**
+ * Fallo 4 (A0): a secret scope ("_") is declared where its key lives, in the client's own .me, never by sending the
+ * key to a monad. A write that asks a monad to declare one carries the key (and the scope's values) in clear through
+ * the monad, its access logs and, before this guard, its memory log too (kernelWrite stored them as plain rows and
+ * registered no scope). Refused on every write surface: POST / (this body shape) and /api/v1/commit (per event).
+ */
+export const SECRET_SCOPE_LOCAL_ONLY = "SECRET_SCOPE_LOCAL_ONLY";
+export const SECRET_SCOPE_LOCAL_ONLY_DETAIL = "Secret scopes must be created locally; operator '_' is not accepted by this monad's write surfaces.";
+
+export function isSecretScopeWrite(body: unknown): boolean {
+  if (!isPlainObject(body)) return false;
+  const record = body as Record<string, unknown>;
+  const source = isPlainObject(record.payload) ? (record.payload as Record<string, unknown>) : record;
+  return normalizeOperator(source.operator) === "_" || normalizeOperator(record.operator) === "_";
+}
+
 export function extractLegacyWritePath(body: unknown): string {
   if (!isPlainObject(body)) return "";
   const record = body as Record<string, unknown>;

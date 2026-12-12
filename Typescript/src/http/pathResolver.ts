@@ -1,5 +1,5 @@
 import type express from "express";
-import { readSemanticBranchForNamespace, isPathNearSecretScope } from "../claim/memoryStore.js";
+import { readSemanticBranchForNamespace, isPathInSecretScope } from "../claim/memoryStore.js";
 import { isForeignNamespaceReadCollapsingToRoot, isForeignUsersPrefixWrite } from "../kernel/manager.js";
 import { resolveNamespace } from "./namespace.js";
 import { normalizeHttpRequestToMeTarget } from "./meTarget.js";
@@ -73,21 +73,24 @@ export async function resolveNamespacePathValue(
     return { namespace, path: dotPath, found: false, _classification: "closed" };
   }
 
+  // A0: a secret scope's root, anything under it, and a name beside it are answered exactly like a path that does not
+  // exist (not_found, the same 404). The branch tree already leaves every secret row out (memoryStore.ts
+  // withoutSecretScopeRows); this check makes it structural for the path itself. It used to answer "closed" near a
+  // scope and 404 elsewhere, which made every GET a detector of where secret scopes are. A path that WANTS to say
+  // "something encrypted exists here" will declare it (blurred), not leak it through a status code.
+  if (isPathInSecretScope(namespace, dotPath)) {
+    return { namespace, path: dotPath, found: false, _classification: "not_found" };
+  }
+
   const read = readSemanticBranchForNamespace(namespace, dotPath);
   const semanticResolved = options.gatewayRecords ? read : pruneGatewayRecords(dotPath, read);
   if (typeof semanticResolved !== "undefined") {
     return { namespace, path: dotPath, value: semanticResolved, found: true, _classification: "public" };
   }
 
-  // undefined — could be stealth root, absent near secret, or genuinely absent.
-  // Per NRP Section 6: if near any secret scope → closed (indistinguishable from stealth).
-  const nearSecret = isPathNearSecretScope(namespace, dotPath);
-  return {
-    namespace,
-    path: dotPath,
-    found: false,
-    _classification: nearSecret ? "closed" : "not_found",
-  };
+  // undefined: a secret scope (already excluded from the tree) or a genuinely absent path. Both are not_found,
+  // indistinguishable on the wire, for HTTP (404 PATH_NOT_FOUND) and for /nrp (error PATH_NOT_FOUND) alike.
+  return { namespace, path: dotPath, found: false, _classification: "not_found" };
 }
 
 // Maps internal classification to wire disclosure content.
@@ -181,7 +184,7 @@ export function createPathResolverHandler() {
 
     const resolved = await resolveNamespacePathValue(namespace, dotPath, { gatewayRecords: mayReadGatewayRecords(req) });
 
-    // NRP Section 6: genuine absence (not near any secret scope) → 404
+    // A0: absence and secrecy are one answer, the same 404 with the same body shape (only the asked path echoed).
     if (resolved._classification === "not_found") {
       return res.status(404).json(createErrorEnvelope(target, {
         namespace,

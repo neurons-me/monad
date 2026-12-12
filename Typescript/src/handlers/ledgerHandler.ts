@@ -3,7 +3,7 @@ import { getAllBlocks } from "../Blockchain/blockchain.js";
 import { getUsersForRootNamespace } from "../Blockchain/users.js";
 import { isRecognizedOwnRootConstant } from "../kernel/manager.js";
 import { normalizeNamespaceIdentity, normalizeNamespaceRootName } from "../namespace/identity.js";
-import { isSystemSemanticPath, listSemanticMemoriesByRootNamespace } from "../claim/memoryStore.js";
+import { isSystemSemanticPath, listSemanticMemoriesByRootNamespace, withoutSecretScopeRows } from "../claim/memoryStore.js";
 import { createEnvelope } from "../http/envelope.js";
 import { normalizeHttpRequestToMeTarget } from "../http/meTarget.js";
 import {
@@ -32,11 +32,32 @@ export type LedgerHandlers = {
   catchAll: express.RequestHandler;
 };
 
+/**
+ * Fallo 3 (A0): who may read the raw memory log (GET /, /blocks, /@user, /blockchain).
+ *
+ * The whole log, secret-scope rows and "_" declarations included, is answered only to the monad's internal caller
+ * (the internal token, the same gate as /api/v1/sync). This monad has no signed owner READ yet (P4); when it does,
+ * the namespace's owner joins this gate.
+ *
+ * Every other caller gets the log with every secret-scope row removed (memoryStore.ts withoutSecretScopeRows), not a
+ * refusal, because anonymous consumers read it today and would break:
+ *   - this.gui BlocksTable (gui/All.This/Cleaker/Namespace/Blocks/BlocksTable.tsx) fetches /blockchain, then /blocks,
+ *     anonymously;
+ *   - the GUI's users directory reads GET / for its users list (same response as blocks).
+ * TEMPORARY: the filtered view still shows row counts, order and times around the removed rows. Migrate BlocksTable
+ * to an owner-signed read, then make the log owner-only and drop the anonymous view.
+ */
+export function mayReadRawLog(req: Pick<express.Request, "headers">): boolean {
+  return mayReadGatewayRecords(req);
+}
+
 function readBlocks(ns: string, identityHash: string, limit: number, req: express.Request) {
   const all = getAllBlocks();
   let blocks = filterBlocksByNamespace(all, ns);
   // The gateway's domain records are not published here (gatewayRecordDisclosure.ts); filtered before the limit.
   if (!mayReadGatewayRecords(req)) blocks = withoutGatewayRecordRows(blocks);
+  // Secret scopes are not published either (mayReadRawLog above); filtered before the limit.
+  if (!mayReadRawLog(req)) blocks = withoutSecretScopeRows(blocks);
   if (identityHash) blocks = blocks.filter((b: any) => String(b?.authorIdentityHash || "") === identityHash);
   return blocks.slice().sort((a: any, b: any) => Number(b?.timestamp || 0) - Number(a?.timestamp || 0)).slice(0, limit);
 }
@@ -123,7 +144,7 @@ export function createLedgerHandlers(config: LedgerHandlerConfig): LedgerHandler
     const internal = mayReadGatewayRecords(req);
     const memories = internal
       ? listSemanticMemoriesByRootNamespace(rootNamespace, { limit, includeSystem })
-      : withoutGatewayRecordRows(listSemanticMemoriesByRootNamespace(rootNamespace, { limit: 5000, includeSystem })).slice(0, limit);
+      : withoutSecretScopeRows(withoutGatewayRecordRows(listSemanticMemoriesByRootNamespace(rootNamespace, { limit: 5000, includeSystem }))).slice(0, limit);
     const systemHidden = includeSystem
       ? 0
       : listSemanticMemoriesByRootNamespace(rootNamespace, { limit: 5000, includeSystem: true })

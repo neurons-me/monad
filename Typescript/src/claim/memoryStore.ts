@@ -212,6 +212,13 @@ export function appendSemanticMemory(input: {
     throw new Error("FOREIGN_NAMESPACE_REJECTED");
   }
 
+  // Defence in depth for Fallo 4 (the HTTP surfaces refuse it first, replay.ts isSecretScopeWrite): kernel.execute
+  // with operator "_" does NOT declare a scope (that is .me's registerStealthScope); it stored the key and the values
+  // as plain rows. No write that reaches the monad may declare one.
+  if (String(input.operator ?? "").trim() === "_") {
+    throw new Error("SECRET_SCOPE_LOCAL_ONLY");
+  }
+
   kernelWrite(namespace, path, input.data, input.operator);
 
   const mems = allMemories();
@@ -287,7 +294,9 @@ export function buildSemanticTreeForNamespace(
   namespaceInput: string,
   options: { prefix?: string; limit?: number } = {},
 ): Record<string, unknown> {
-  const memories = listSemanticMemoriesByNamespace(namespaceInput, { ...options, limit: options.limit ?? 10_000 });
+  const memories = withoutSecretScopeRows(
+    listSemanticMemoriesByNamespace(namespaceInput, { ...options, limit: options.limit ?? 10_000 }),
+  );
   const tree: Record<string, unknown> = {};
   for (const mem of memories) {
     if (mem.operator === "-") { deleteDeepValue(tree, mem.path); continue; }
@@ -301,7 +310,9 @@ export function buildSemanticBranchTreeForNamespace(
   branchPathInput: string,
   options: { limit?: number } = {},
 ): Record<string, unknown> {
-  const memories = listSemanticMemoriesByNamespaceBranch(namespaceInput, branchPathInput, { limit: options.limit ?? 10_000 });
+  const memories = withoutSecretScopeRows(
+    listSemanticMemoriesByNamespaceBranch(namespaceInput, branchPathInput, { limit: options.limit ?? 10_000 }),
+  );
   const tree: Record<string, unknown> = {};
   for (const mem of memories) {
     if (mem.operator === "-") { deleteDeepValue(tree, mem.path); continue; }
@@ -331,24 +342,62 @@ export function readSemanticValueForNamespace(namespaceInput: string, pathInput:
   return kernelRead(namespaceInput, pathInput);
 }
 
-export function isPathNearSecretScope(namespaceInput: string, pathInput: string): boolean {
-  const kernel = getKernel();
-  const localSecrets: Record<string, string> = (kernel as any).localSecrets ?? {};
-  if (Object.keys(localSecrets).length === 0) return false;
+// ─── secret scopes (A0) ──────────────────────────────────────────────────────
+//
+// A secret scope (operator "_") is not answered to a reader without its key, and its existence is not answered
+// either: no name, value, child or neighbour under it may reach a public tree, a public ledger row or a different
+// status code (A0, A2, A3). The scopes are read from TWO sources, because either one alone misses some:
+//   - the kernel's localSecrets (scopes declared in this process; holds the key, lost on restart);
+//   - the memory log's own rows with operator "_" (survives restarts and replays, never holds the key; .me stores
+//     the declaration row as "***").
+// A scope at "" (the kernel root) covers everything.
 
-  const kpath = kernelPathFor(namespaceInput.trim().toLowerCase(), pathInput);
-  const parts = kpath.split(".");
-
-  // Check if any ancestor of kpath (or kpath itself) is a declared secret scope
-  for (let i = 1; i <= parts.length; i++) {
-    const prefix = parts.slice(0, i).join(".");
-    if (localSecrets[prefix] !== undefined) return true;
+/** Kernel paths of every declared secret scope, from localSecrets and from the log's "_" rows. */
+export function collectSecretScopePrefixes(
+  memories: ReadonlyArray<{ path: string; operator?: string | null }> = allMemories(),
+  localSecrets: Record<string, unknown> = ((getKernel() as any).localSecrets ?? {}) as Record<string, unknown>,
+): Set<string> {
+  const scopes = new Set<string>();
+  for (const key of Object.keys(localSecrets || {})) scopes.add(String(key));
+  for (const mem of memories) {
+    if (String(mem?.operator ?? "").trim() === "_") scopes.add(String(mem.path ?? ""));
   }
-  // Also check if kpath is a parent of any declared secret scope
-  for (const scopeKey of Object.keys(localSecrets)) {
-    if (scopeKey.startsWith(kpath + ".") || scopeKey === kpath) return true;
+  return scopes;
+}
+
+/** True when a kernel path is a secret scope's root or anything under it. */
+export function isKernelPathInSecretScope(kpath: string, scopes: ReadonlySet<string> = collectSecretScopePrefixes()): boolean {
+  if (scopes.size === 0) return false;
+  if (scopes.has("")) return true;
+  for (const scope of scopes) {
+    if (kpath === scope || kpath.startsWith(scope + ".")) return true;
   }
   return false;
+}
+
+/** True when a namespace-relative path is a secret scope's root or anything under it. */
+export function isPathInSecretScope(
+  namespaceInput: string,
+  pathInput: string,
+  scopes: ReadonlySet<string> = collectSecretScopePrefixes(),
+): boolean {
+  const path = String(pathInput || "").split(".").filter(Boolean).join(".");
+  return isKernelPathInSecretScope(kernelPathFor(String(namespaceInput || "").trim().toLowerCase(), path), scopes);
+}
+
+/**
+ * Rows of any shape that carry a namespace and a path (semantic rows, ledger blocks) with every row inside a secret
+ * scope removed, the scope's own "_" declaration row included. Used for every public tree and every public log read.
+ */
+export function withoutSecretScopeRows<T extends { namespace?: string; path?: string; operator?: string | null }>(
+  rows: readonly T[],
+  scopes: ReadonlySet<string> = collectSecretScopePrefixes(),
+): T[] {
+  return rows.filter((row) => {
+    if (String(row?.operator ?? "").trim() === "_") return false;
+    if (scopes.size === 0) return true;
+    return !isPathInSecretScope(String(row?.namespace ?? ""), String(row?.path ?? ""), scopes);
+  });
 }
 
 export function listSemanticMemoriesByRootNamespace(

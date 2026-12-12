@@ -7,7 +7,11 @@ export type DisclosureStatus = "ok" | "error" | "pending";
 // NRP Section 6 — content classification on the wire.
 // "public"    = path exists and is not in any secret scope
 // "opened"    = path is in a secret scope and caller presented valid key material
-// "closed"    = stealth root / wrong key / absent near secret / ambiguous — all indistinguishable to observer
+// "closed"    = a record withheld by an explicit rule (e.g. gateway records) or a wrong-key answer from a peer.
+//               A secret scope ("_") is NOT answered "closed" to a reader without its key: its root, anything under it
+//               and a name beside it answer exactly like an absent path (HTTP 404 PATH_NOT_FOUND, /nrp error
+//               PATH_NOT_FOUND), so no read can tell secret from absent (A0). "closed" near a scope made every read
+//               a detector of where scopes are. Announcing "something encrypted exists here" is a declared mark (blurred).
 // "contested" = Phase 10 Total Monad Synthesis: multiple monads responded with valid but diverging values
 //               and no quorum was reached. value is null. sources are exposed in _synthesis for audit.
 //               Distinct from "closed": the path exists and was answered — the answers just conflict.

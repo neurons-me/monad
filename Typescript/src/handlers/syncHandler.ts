@@ -7,7 +7,7 @@ import {
 import { checkGroupAuthorization } from "../claim/groupAuthorization.js";
 import { checkAppAuthorization } from "../claim/appAuthorization.js";
 import { getClaim } from "../claim/records.js";
-import { canonicalizeWritePath, getNamespaceChainHead, isDaemonReservedPath, isMalformedWritePath, isNamespaceWriteAuthorized } from "../claim/replay.js";
+import { SECRET_SCOPE_LOCAL_ONLY, SECRET_SCOPE_LOCAL_ONLY_DETAIL, isSecretScopeWrite, canonicalizeWritePath, getNamespaceChainHead, isDaemonReservedPath, isMalformedWritePath, isNamespaceWriteAuthorized } from "../claim/replay.js";
 import { isKeychainReservedPath } from "../claim/keychain.js";
 import { isGatewayAuthorityReservedPath } from "../claim/gatewayAuthority.js";
 import { isNetgetReservedPath } from "../claim/netget.js";
@@ -84,6 +84,11 @@ export const commitHandler: express.RequestHandler = async (req, res) => {
         : [];
 
     if (!rawEvents.length) return res.status(400).json({ error: "No events provided" });
+
+    // Same rule as POST / (replay.ts isSecretScopeWrite): a secret scope is declared locally, never sent here.
+    if (rawEvents.some((event) => isSecretScopeWrite(event))) {
+      return res.status(400).json({ error: SECRET_SCOPE_LOCAL_ONLY, detail: SECRET_SCOPE_LOCAL_ONLY_DETAIL });
+    }
 
     // Every per-event path guard below reads through this one function --
     // raw path extracted once, checked for malformation on that raw form

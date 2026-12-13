@@ -18,3 +18,12 @@ export function isNetgetReservedPath(pathInput: string): boolean {
   const path = String(pathInput || "").trim();
   return path === "netget" || path.startsWith("netget.");
 }
+
+// netget.hosting.* is the ROOT's approval of a domain declared under some node (netget/docs/NamespaceNetgetModel.md):
+// which declared domain this gateway serves, for whom. It means something only at the root: a node approving its own
+// domain would be approving itself. So it is written only in this monad's own root namespace (by the root's owner,
+// with the ordinary signature), and refused anywhere else.
+export function isNetgetHostingPath(pathInput: string): boolean {
+  const path = String(pathInput || "").trim();
+  return path === "netget.hosting" || path.startsWith("netget.hosting.");
+}

@@ -124,6 +124,8 @@ export type GatewayAuthorityError =
   | "NAMESPACE_NOT_LOCAL_TO_THIS_INSTALLATION"
   | "MAIN_SERVER_NAME_INVALID"
   | "MAIN_SERVER_OWNED_BY_ANOTHER_GATEWAY"
+  | "ROOT_OWNER_ONLY"
+  | "OWNER_FOLLOWS_ROOT"
   | InstallationAuthorizationError
   | "INSTALLATION_AUTHORIZATION_PERSIST_FAILED";
 
@@ -254,6 +256,22 @@ function consumeNonce(scope: string, actor: string, nonce: string): void {
 
 // ─── reads ──────────────────────────────────────────────────────────────
 
+/**
+ * The owner of this monad's own root namespace, once it has a claim (claimNamespace allows that claim only from this
+ * installation and, while a gateway already has an owner, only for that same identity). netget is part of the
+ * namespace (netget/docs/NamespaceNetgetModel.md): from then on the root's owner IS every gateway's owner here. The
+ * branch's own `owner` is what decides only while the root has no claim (the transition); a gateway's ownership
+ * cannot be moved apart from the root's.
+ */
+export function rootOwnerIdentity(): string | null {
+  return getClaim(getRootNamespace())?.identityHash || null;
+}
+
+/** Who owns this gateway: the root's owner once the root is claimed, the branch's own record until then. */
+export function effectiveGatewayOwner(record: GatewayAuthorityRecord | null | undefined): string | null {
+  return rootOwnerIdentity() ?? (record?.owner || null);
+}
+
 export function readGatewayAuthority(gatewayId: string): GatewayAuthorityRecord | null {
   const id = String(gatewayId || "").trim();
   if (!id) return null;
@@ -379,6 +397,10 @@ export function bootstrapGatewayAuthority(input: BootstrapGatewayAuthorityInput)
   // Durable-verified, not the in-memory read: see readDurableGatewayAuthority()'s
   // own doc comment for why a phantom in-memory-only owner must never be
   // trusted at this specific decision point.
+  // Once the root has an owner, a gateway here is that owner's: nobody else bootstraps one.
+  const rootOwner = rootOwnerIdentity();
+  if (rootOwner && rootOwner !== identityHash) return { ok: false, error: "ROOT_OWNER_ONLY" };
+
   const existingDurable = readDurableGatewayAuthority(gatewayId);
   if (existingDurable?.owner && existingDurable.owner !== identityHash) {
     return { ok: false, error: "ALREADY_BOOTSTRAPPED" };
@@ -642,7 +664,7 @@ export function revokeGatewayAdmin(input: RevokeGatewayAdminInput): GatewayAutho
   if (!resolved.ok) return resolved;
   const { record, actingKeyPublicKey } = resolved.value;
 
-  if (targetIdentityHash === record.owner) return { ok: false, error: "CANNOT_REVOKE_OWNER" };
+  if (targetIdentityHash === record.owner || targetIdentityHash === effectiveGatewayOwner(record)) return { ok: false, error: "CANNOT_REVOKE_OWNER" };
 
   if (isReplayed(`revoke:${gatewayId}`, actingKeyId, input.nonce)) return { ok: false, error: "REPLAY_REJECTED" };
 
@@ -730,7 +752,7 @@ export function setGatewayMainServerName(input: SetGatewayMainServerNameInput): 
   const resolved = resolveActingIdentity(gatewayId, namespace, actingKeyId);
   if (!resolved.ok) return resolved;
   const { record, actingIdentity, actingKeyPublicKey } = resolved.value;
-  if (record.owner !== actingIdentity) return { ok: false, error: "OWNER_ONLY" };
+  if (effectiveGatewayOwner(record) !== actingIdentity) return { ok: false, error: "OWNER_ONLY" };
   // The name is global to the namespace: another gateway's owner does not get to change
   // what this one's declaration says.
   const holder = readMainServerGateway(getRootNamespace());
@@ -783,6 +805,9 @@ export function transferGatewayOwner(input: TransferGatewayOwnerInput): GatewayA
   if (!actingKeyId || !targetIdentityHash) return { ok: false, error: "IDENTITY_MISMATCH" };
   if (!input.nonce || !input.signature) return { ok: false, error: "PROOF_REQUIRED" };
   if (!isFreshTimestamp(input.timestamp)) return { ok: false, error: "PROOF_INVALID" };
+  // The gateway is part of the root namespace: once the root is claimed its ownership moves only with the root, so
+  // there is nothing to transfer here, whoever asks.
+  if (rootOwnerIdentity()) return { ok: false, error: "OWNER_FOLLOWS_ROOT" };
 
   const resolved = resolveActingIdentity(gatewayId, namespace, actingKeyId);
   if (!resolved.ok) return resolved;

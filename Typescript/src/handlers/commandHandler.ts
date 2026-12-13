@@ -1,11 +1,11 @@
 import type express from "express";
 import { claimRequestHandler, openRequestHandler } from "../http/claims.js";
-import { claimNamespace, getClaim, openNamespace } from "../claim/records.js";
+import { claimNamespace, getClaim, isOwnRootNamespace, openNamespace } from "../claim/records.js";
 import { SECRET_SCOPE_LOCAL_ONLY, SECRET_SCOPE_LOCAL_ONLY_DETAIL, isSecretScopeWrite, canonicalizeWritePath, extractLegacyWritePath, isDaemonReservedPath, getMemoriesForNamespace, getNamespaceChainHead, isMalformedWritePath, isNamespaceWriteAuthorized, recordMemory } from "../claim/replay.js";
 import { isKeychainReservedPath } from "../claim/keychain.js";
 import { isNamespaceKeysReservedPath } from "../claim/namespaceKeys.js";
 import { isGatewayAuthorityReservedPath } from "../claim/gatewayAuthority.js";
-import { isNetgetReservedPath } from "../claim/netget.js";
+import { isNetgetHostingPath, isNetgetReservedPath } from "../claim/netget.js";
 import { isGatewayRoutingRecordPath, isInternalRequest, isSurfaceTelemetryReservedPath } from "../http/internalToken.js";
 import { mayReadGatewayRecords, withoutGatewayRecordRows } from "../http/gatewayRecordDisclosure.js";
 import { isForeignUsersPrefixWrite, saveSnapshot } from "../kernel/manager.js";
@@ -311,6 +311,10 @@ export const rootCommandHandler: express.RequestHandler = async (req, res) => {
   // needed for it, unlike keychain.*/daemon.gateways.*.
   if (isNetgetReservedPath(normalizedCandidatePath) && !claim) {
     return res.status(403).json(createErrorEnvelope(target, { error: "NETGET_PATH_REQUIRES_CLAIM" }));
+  }
+  // netget.hosting.* (the root's approval of a declared domain) exists only at the root: claim/netget.ts.
+  if (isNetgetHostingPath(normalizedCandidatePath) && !isOwnRootNamespace(namespace)) {
+    return res.status(403).json(createErrorEnvelope(target, { error: "NETGET_HOSTING_ROOT_ONLY" }));
   }
   // keys.* (the namespace's keyring, e.g. keys.namespace.meta.app.id): same rule as netget.* -- refused while the
   // namespace has no claim, owner-signed like any other data once it has one. claim/namespaceKeys.ts.

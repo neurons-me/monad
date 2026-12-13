@@ -433,7 +433,7 @@ export function getClaim(namespace: string): ClaimRecord | undefined {
 }
 
 /** True when `namespace` IS this monad's own root (no handle in front of it), not a handle under it. */
-function isOwnRootNamespace(namespace: string): boolean {
+export function isOwnRootNamespace(namespace: string): boolean {
   const parts = parseNamespaceIdentityParts(namespace);
   return !parts.username && isRecognizedOwnRootConstant(normalizeNamespaceRootName(parts.host));
 }

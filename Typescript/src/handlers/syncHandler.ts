@@ -7,11 +7,11 @@ import {
 import { checkGroupAuthorization, readGroupRecord } from "../claim/groupAuthorization.js";
 import { canBootstrap } from "cleaker";
 import { checkAppAuthorization } from "../claim/appAuthorization.js";
-import { getClaim } from "../claim/records.js";
+import { getClaim, isOwnRootNamespace } from "../claim/records.js";
 import { SECRET_SCOPE_LOCAL_ONLY, SECRET_SCOPE_LOCAL_ONLY_DETAIL, isSecretScopeWrite, canonicalizeWritePath, getNamespaceChainHead, isDaemonReservedPath, isMalformedWritePath, isNamespaceWriteAuthorized } from "../claim/replay.js";
 import { isKeychainReservedPath } from "../claim/keychain.js";
 import { isGatewayAuthorityReservedPath } from "../claim/gatewayAuthority.js";
-import { isNetgetReservedPath } from "../claim/netget.js";
+import { isNetgetHostingPath, isNetgetReservedPath } from "../claim/netget.js";
 import { isNamespaceKeysReservedPath } from "../claim/namespaceKeys.js";
 import { isGatewayRoutingRecordPath, isInternalRequest, isSurfaceTelemetryReservedPath } from "../http/internalToken.js";
 import { mayReadGatewayRecords, withoutGatewayRecordRows } from "../http/gatewayRecordDisclosure.js";
@@ -230,6 +230,11 @@ export const commitHandler: express.RequestHandler = async (req, res) => {
     const unclaimedNetgetEvent = rawEvents.map(eventPath).find((e) => e && isNetgetReservedPath(e.canonical) && !getClaim(e.namespace));
     if (unclaimedNetgetEvent) {
       return res.status(403).json({ error: "NETGET_PATH_REQUIRES_CLAIM" });
+    }
+    // netget.hosting.* only at the root (claim/netget.ts), per event like the guard above.
+    const foreignHostingEvent = rawEvents.map(eventPath).find((e) => e && isNetgetHostingPath(e.canonical) && !isOwnRootNamespace(e.namespace));
+    if (foreignHostingEvent) {
+      return res.status(403).json({ error: "NETGET_HOSTING_ROOT_ONLY" });
     }
     // keys.*: same per-event rule (claim/namespaceKeys.ts).
     const unclaimedKeysEvent = rawEvents.map(eventPath).find((e) => e && isNamespaceKeysReservedPath(e.canonical) && !getClaim(e.namespace));

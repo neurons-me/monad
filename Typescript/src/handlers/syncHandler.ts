@@ -4,7 +4,8 @@ import {
   listHostMemoryHistory,
   listSemanticMemoriesByNamespace,
 } from "../claim/memoryStore.js";
-import { checkGroupAuthorization } from "../claim/groupAuthorization.js";
+import { checkGroupAuthorization, readGroupRecord } from "../claim/groupAuthorization.js";
+import { canBootstrap } from "cleaker";
 import { checkAppAuthorization } from "../claim/appAuthorization.js";
 import { getClaim } from "../claim/records.js";
 import { SECRET_SCOPE_LOCAL_ONLY, SECRET_SCOPE_LOCAL_ONLY_DETAIL, isSecretScopeWrite, canonicalizeWritePath, getNamespaceChainHead, isDaemonReservedPath, isMalformedWritePath, isNamespaceWriteAuthorized } from "../claim/replay.js";
@@ -64,6 +65,46 @@ function findAttributionMismatch(events: unknown[], callerNamespace: string): st
       }
       continue;
     }
+  }
+  return null;
+}
+
+/**
+ * The signer must have authority over every event's TARGET, not only a valid claim of its own.
+ * The signature below proves "the holder of callerNamespace's claim signed this body"; each event is
+ * applied to the namespace the EVENT names. Before this check, a signed user could write, replace or delete
+ * anything in another claimed namespace (proven: tests/Security/crossNamespaceCommit.test.ts).
+ *
+ * Per event, one of:
+ * - the target IS the signer's own namespace (the normal case);
+ * - groups.<key>.<…> on another namespace: authority is the group's own record, enforced by
+ *   checkGroupAuthorization (owner/admin/grant). Creating a group (bootstrap) in a namespace whose claim
+ *   belongs to someone else is refused: that tree is its owner's. The shared root is unclaimed, so groups
+ *   are still created there;
+ * - apps.<id>.<…> on another namespace: authority is that namespace's owner or the app's admins/grants,
+ *   enforced by checkAppAuthorization.
+ * Anything else that targets another namespace is refused. Applies to every operator (set, delete, branch
+ * replacement), and the whole batch is checked before any event is applied.
+ */
+function findUnauthorizedTarget(events: unknown[], callerNamespace: string, callerIdentityHash: string): string | null {
+  for (const event of events) {
+    if (!event || typeof event !== "object") return "event must be an object";
+    const e = event as Record<string, unknown>;
+    const target = String(e.namespace || "").trim().toLowerCase();
+    const path = String(e.path || "").trim().toLowerCase();
+    if (target && target === callerNamespace) continue;
+
+    const groupMatch = path.match(/^groups\.([a-z0-9_-]+)\./);
+    if (target && groupMatch) {
+      const group = readGroupRecord(target, groupMatch[1]);
+      if (!canBootstrap(group)) continue; // existing group: its own grants decide (checkGroupAuthorization)
+      const targetClaim = getClaim(target);
+      if (!targetClaim || targetClaim.identityHash === callerIdentityHash) continue;
+      return `creating group "${groupMatch[1]}" inside "${target}" requires that namespace's owner`;
+    }
+    if (target && /^apps\.[a-z0-9_-]+\./.test(path)) continue; // checkAppAuthorization: namespace owner, admins, grants
+
+    return `the signer of "${callerNamespace}" has no authority to write "${path}" in "${target || "(no namespace)"}"`;
   }
   return null;
 }
@@ -246,6 +287,11 @@ export const commitHandler: express.RequestHandler = async (req, res) => {
     const attributionError = findAttributionMismatch(rawEvents, callerNamespace);
     if (attributionError) {
       return res.status(403).json({ error: "ATTRIBUTION_MISMATCH", detail: attributionError });
+    }
+
+    const targetError = findUnauthorizedTarget(rawEvents, callerNamespace, callerIdentityHash);
+    if (targetError) {
+      return res.status(403).json({ error: "TARGET_NAMESPACE_NOT_AUTHORIZED", detail: targetError });
     }
 
     const groupError = checkGroupAuthorization(rawEvents, callerIdentityHash);

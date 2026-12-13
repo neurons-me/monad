@@ -7,7 +7,7 @@
  * - A claimed handle's directory entry at users.<handle> is a plain value ({ namespace }), not a .me pointer: the
  *   kernel would follow a pointer as a local dot-path and every read of that handle's own namespace answered nothing.
  * - The root's users branch answers each handle's entry only, never the handle's own tree.
- * - Requires this.me >= 5.0.0 (projectPublic); with an older kernel the monad refuses to start (declaredSpaces.test.ts).
+ * - Requires this.me >= 5.1.0 (projectPublic); with an older kernel the monad refuses to start (declaredSpaces.test.ts).
  */
 import assert from "node:assert/strict";
 import fs from "node:fs";

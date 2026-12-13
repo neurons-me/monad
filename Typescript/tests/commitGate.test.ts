@@ -33,7 +33,7 @@ import {
 // own package.json pins the published this.me@3.9.1, which predates these
 // exports); the runtime import reaches the local workspace build directly,
 // same as crossPackageSigning.test.ts.
-} from "../../../me/Typescript/dist/me.es.js";
+} from "this.me";
 
 const ROOT_NAMESPACE = "cleaker.me";
 

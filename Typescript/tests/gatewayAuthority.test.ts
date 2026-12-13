@@ -26,7 +26,7 @@ import {
   signEd25519Proof,
 // @ts-expect-error -- no .d.ts resolution across this relative path; see
 // keychainMinimalWalkthrough.test.ts's identical note.
-} from "../../../me/Typescript/dist/me.es.js";
+} from "this.me";
 
 const ROOT_NAMESPACE = "cleaker.me";
 const GATEWAY_ID = "gwauth-test.local";

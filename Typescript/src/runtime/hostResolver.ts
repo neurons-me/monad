@@ -47,7 +47,7 @@ export type ResolveHostToMeUriResult =
  * undefined function somewhere later.
  */
 export const REQUIRED_ME = {
-  version: "5.0.0",
+  version: "5.1.0",
   feature: "runtime-declared spaces, public projection",
   capabilities: ["validateKnownSpaces", "parseMeSpaceUri", "tryParseMeSpaceUri"],
   // Methods of the kernel instance (the default export's prototype). projectPublic is what every public read answers

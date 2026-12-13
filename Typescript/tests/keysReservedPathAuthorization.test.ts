@@ -19,7 +19,7 @@ import {
   normalizeProofMessage,
   signEd25519Proof,
 // @ts-expect-error -- see appAuthorization.test.ts's identical import for why.
-} from "../../../me/Typescript/dist/me.es.js";
+} from "this.me";
 
 const ROOT_NAMESPACE = "keys-reserved-path-test.local";
 const UNCLAIMED_SUB_NAMESPACE = `newuser.${ROOT_NAMESPACE}`;

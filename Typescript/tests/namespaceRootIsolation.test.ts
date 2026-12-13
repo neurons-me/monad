@@ -22,7 +22,7 @@ import {
   normalizeProofMessage,
   signEd25519Proof,
 // @ts-expect-error -- no .d.ts resolution across this relative path; the runtime import reaches the workspace build.
-} from "../../../me/Typescript/dist/me.es.js";
+} from "this.me";
 
 const ALIAS_ROOT = "localhost";
 const ROOT = normalizeNamespaceIdentity(ALIAS_ROOT);   // this machine's canonical root

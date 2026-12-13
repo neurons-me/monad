@@ -26,7 +26,7 @@ import {
   normalizeProofMessage,
   signEd25519Proof,
 // @ts-expect-error -- no .d.ts resolution across this relative path; the runtime import reaches the workspace build.
-} from "../../../me/Typescript/dist/me.es.js";
+} from "this.me";
 
 // What the client calls the root ("localhost") and what this machine's monad is configured with (its canonical local
 // root) are two spellings of the same root; a one-label root cannot be a configured space.

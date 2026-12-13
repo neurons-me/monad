@@ -55,7 +55,7 @@ import {
   normalizeProofMessage,
   signEd25519Proof,
 // @ts-expect-error -- see appAuthorization.test.ts's identical import for why.
-} from "../../../me/Typescript/dist/me.es.js";
+} from "this.me";
 // The REAL browser-side derivation, imported (not reimplemented) -- this
 // file is deliberately "framework-free" (its own header comment), so it
 // resolves cleanly outside a bundler/React tree. Importing it, instead of

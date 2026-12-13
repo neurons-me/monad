@@ -38,7 +38,7 @@ import {
 // @ts-expect-error -- see commitGate.test.ts's identical note: no .d.ts
 // resolution across this relative path; the runtime import reaches the
 // local workspace build directly.
-} from "../../../me/Typescript/dist/me.es.js";
+} from "this.me";
 
 const ROOT_NAMESPACE = "cleaker.me";
 

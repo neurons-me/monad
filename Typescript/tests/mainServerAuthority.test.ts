@@ -21,7 +21,7 @@ import {
   normalizeProofMessage,
   signEd25519Proof,
 // @ts-expect-error -- no .d.ts resolution across this relative path; see gatewayAuthority.test.ts.
-} from "../../../me/Typescript/dist/me.es.js";
+} from "this.me";
 
 const ROOT_NAMESPACE = "cleaker.me";
 const GATEWAY_ID = "main-server-authority.local";

@@ -15,7 +15,7 @@ import {
   signEd25519Proof,
 // @ts-expect-error -- no .d.ts resolution across this relative path; the
 // runtime import is what this test actually verifies.
-} from "../../../me/Typescript/dist/me.es.js";
+} from "this.me";
 import { isNamespaceWriteAuthorized } from "../src/claim/replay";
 
 // Proves the two independent Ed25519 implementations that must agree for a

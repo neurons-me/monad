@@ -76,10 +76,10 @@ async function startServer() {
   return { server, origin: `http://127.0.0.1:${port}`, runtimeRoot };
 }
 
-async function post(origin: string, urlPath: string, body: unknown) {
+async function post(origin: string, urlPath: string, body: unknown, headers: Record<string, string> = {}) {
   const res = await fetch(`${origin}${urlPath}`, {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify(body),
   });
   const json = await res.json().catch(() => null);
@@ -102,7 +102,7 @@ async function claimNamespaceAs(origin: string, namespace: string, identityHash:
     secret,
     identityHash,
     proof: { message: proofMessage, signature: proofSignature, publicKey: publicKeyRaw, timestamp },
-  });
+  }, namespace === ROOT_NAMESPACE ? { "x-monad-internal-token": String(process.env.MONAD_INTERNAL_TOKEN || "") } : {});
   if (claimRes.status !== 201) {
     throw new Error(`Test setup failed: claiming "${namespace}" returned ${claimRes.status} ${JSON.stringify(claimRes.json)}`);
   }

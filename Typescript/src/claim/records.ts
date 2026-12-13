@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { normalizeProofMessage, verifyEd25519Signature } from "this.me";
-import { getKernel, getKernelMemoryLog, getRootNamespace } from "../kernel/manager.js";
+import { getKernel, getKernelMemoryLog, getRootNamespace, isRecognizedOwnRootConstant } from "../kernel/manager.js";
 import { saveSnapshot } from "../kernel/manager.js";
 import {
   buildPersistentClaimBundle,
@@ -432,6 +432,26 @@ export function getClaim(namespace: string): ClaimRecord | undefined {
   return kernelGet(claimPath(ns));
 }
 
+/** True when `namespace` IS this monad's own root (no handle in front of it), not a handle under it. */
+function isOwnRootNamespace(namespace: string): boolean {
+  const parts = parseNamespaceIdentityParts(namespace);
+  return !parts.username && isRecognizedOwnRootConstant(normalizeNamespaceRootName(parts.host));
+}
+
+/** The identities that own a gateway on this monad today (daemon.gateways.<id>.owner). Read directly, not through
+ *  gatewayAuthority.ts, which itself depends on this module. */
+function gatewayOwnerIdentities(): Set<string> {
+  const branch = readSemanticBranchForNamespace(getRootNamespace(), "daemon.gateways");
+  const owners = new Set<string>();
+  if (branch && typeof branch === "object") {
+    for (const record of Object.values(branch as Record<string, unknown>)) {
+      const owner = record && typeof record === "object" ? (record as { owner?: unknown }).owner : null;
+      if (typeof owner === "string" && owner) owners.add(owner);
+    }
+  }
+  return owners;
+}
+
 export async function claimNamespace(input: NamespaceClaimInput): Promise<ClaimNamespaceResult> {
   const namespace = normalizeNamespace(input.namespace);
   const resolved = await resolveClaimIdentity(input);
@@ -450,6 +470,17 @@ export async function claimNamespace(input: NamespaceClaimInput): Promise<ClaimN
   // never a person's handle, so never claimable as one -- whoever asks.
   if (hasReservedHandleLabel(namespace)) return { ok: false, error: "RESERVED_HANDLE" };
   if (!resolved.ok) return { ok: false, error: resolved.error };
+
+  // The root's owner is the owner of everything the namespace itself holds (its netget: domains, hosting, the
+  // gateway). Before this, the first proven key to ask became that owner (tests/Security/rootClaim.test.ts). The root
+  // is claimed only by this installation (internal token), still with the owner's own key proof; and while a gateway
+  // here already has an owner, only that same identity, so the move from gateway authority to root ownership cannot
+  // hand the root to someone else.
+  if (isOwnRootNamespace(namespace)) {
+    if (!input.installation) return { ok: false, error: "ROOT_CLAIM_REQUIRES_INSTALLATION" };
+    const owners = gatewayOwnerIdentities();
+    if (owners.size > 0 && !owners.has(identityHash)) return { ok: false, error: "ROOT_CLAIM_REQUIRES_GATEWAY_OWNER" };
+  }
 
   const exists = getClaim(namespace);
   if (exists) {

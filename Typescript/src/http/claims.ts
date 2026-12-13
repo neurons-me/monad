@@ -8,6 +8,7 @@ import { seedClaimNamespaceSemantics } from "../claim/claimSemantics.js";
 import { normalizeHttpRequestToMeTarget } from "./meTarget.js";
 import { createEnvelope, createErrorEnvelope } from "./envelope.js";
 import { parseNamespaceIdentityParts } from "../namespace/identity.js";
+import { isInternalRequest } from "./internalToken.js";
 
 function toStableJson(value: unknown): string {
   if (value === null || typeof value !== "object") {
@@ -139,6 +140,7 @@ export const claimRequestHandler: express.RequestHandler = async (req, res) => {
     privateKey: String(body.privateKey || "").trim() || null,
     proof: (body.proof && typeof body.proof === "object") ? body.proof : null,
     link: (body.link && typeof body.link === "object") ? body.link as any : null,
+    installation: isInternalRequest(req),
   });
 
   if (!out.ok) {
@@ -154,6 +156,7 @@ export const claimRequestHandler: express.RequestHandler = async (req, res) => {
             || out.error === "PROOF_TIMESTAMP_INVALID"
           ? 400
           : out.error === "PROOF_INVALID" || out.error === "PROOF_REQUIRED"
+              || out.error === "ROOT_CLAIM_REQUIRES_INSTALLATION" || out.error === "ROOT_CLAIM_REQUIRES_GATEWAY_OWNER"
             ? 403
           : 500;
     return res.status(status).json(createErrorEnvelope(target, { error: out.error }));

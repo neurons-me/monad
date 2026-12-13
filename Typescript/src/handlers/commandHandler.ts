@@ -36,6 +36,7 @@ function claimStatusCode(error: string): number {
     || error === "PROOF_NAMESPACE_MISMATCH" || error === "PROOF_TIMESTAMP_INVALID"
   ) return 400;
   if (error === "PROOF_INVALID" || error === "PROOF_REQUIRED") return 403;
+  if (error === "ROOT_CLAIM_REQUIRES_INSTALLATION" || error === "ROOT_CLAIM_REQUIRES_GATEWAY_OWNER") return 403;
   return 500;
 }
 
@@ -99,6 +100,7 @@ export const meCommandHandler: express.RequestHandler = async (req, res) => {
       privateKey: String(body.privateKey || "").trim() || null,
       proof: (body.proof && typeof body.proof === "object") ? body.proof as any : null,
       link: (body.link && typeof body.link === "object") ? body.link as any : null,
+      installation: isInternalRequest(req),
     });
 
     if (!out.ok) return res.status(claimStatusCode(out.error)).json(createErrorEnvelope(target, { error: out.error }));
@@ -163,6 +165,7 @@ const rootCompatClaimHandler: express.RequestHandler = async (req, res) => {
     privateKey: String(body.privateKey || "").trim() || null,
     proof: (body.proof && typeof body.proof === "object") ? body.proof as any : null,
     link: (body.link && typeof body.link === "object") ? body.link as any : null,
+    installation: isInternalRequest(req),
   });
 
   if (!out.ok) {

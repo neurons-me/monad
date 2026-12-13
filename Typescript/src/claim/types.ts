@@ -13,6 +13,9 @@ export type NamespaceClaimInput = {
   proof?: NamespaceClaimProof | null;
   /** Required when the identityHash is already held by another claim here: that claim's key signs the link. */
   link?: IdentityLinkProof | null;
+  /** The caller is this installation itself (internal token: the CLI or netget on this machine), not the public surface.
+   *  Required to claim the monad's own root namespace. */
+  installation?: boolean;
 };
 
 /**
@@ -86,6 +89,8 @@ export type ClaimNamespaceResult =
         | "NAMESPACE_TAKEN"
         | "IDENTITY_TAKEN"
         | "RESERVED_HANDLE"
+        | "ROOT_CLAIM_REQUIRES_INSTALLATION"
+        | "ROOT_CLAIM_REQUIRES_GATEWAY_OWNER"
         | "CLAIM_KEY_INVALID"
         | "CLAIM_KEYPAIR_MISMATCH"
         | "CLAIM_KEY_REQUIRED"

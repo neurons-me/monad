@@ -1,4 +1,5 @@
 import type express from "express";
+import { canonicalSignedBody, recordWriteEvidence } from "../claim/writeEvidence.js";
 import { claimRequestHandler, openRequestHandler } from "../http/claims.js";
 import { claimNamespace, getClaim, isOwnRootNamespace, openNamespace } from "../claim/records.js";
 import { SECRET_SCOPE_LOCAL_ONLY, SECRET_SCOPE_LOCAL_ONLY_DETAIL, isSecretScopeWrite, canonicalizeWritePath, extractLegacyWritePath, isDaemonReservedPath, getMemoriesForNamespace, getNamespaceChainHead, isMalformedWritePath, isNamespaceWriteAuthorized, recordMemory } from "../claim/replay.js";
@@ -394,6 +395,18 @@ export const rootCommandHandler: express.RequestHandler = async (req, res) => {
   }
   if (!entry) {
     return res.status(400).json(createErrorEnvelope(target, { error: "INVALID_MEMORY_INPUT" }));
+  }
+
+  // What was verified above, kept next to the memory it produced (claim/writeEvidence.ts): who signed this write
+  // stays provable after the claim changes hands. Only signed writes to a claimed namespace have any to keep.
+  if (claim) {
+    recordWriteEvidence({
+      memory: entry,
+      route: "write",
+      signer: { identityHash: claim.identityHash, publicKey: String(claim.publicKey || "") },
+      signedBody: canonicalSignedBody(body as Record<string, unknown>),
+      signature: String((body as Record<string, unknown>).signature || ""),
+    });
   }
 
   // Persist immediately so writes survive monad restarts.

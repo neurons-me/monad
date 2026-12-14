@@ -1,4 +1,5 @@
 import type express from "express";
+import { canonicalSignedBody, recordWriteEvidence } from "../claim/writeEvidence.js";
 import {
   appendSemanticMemory,
   listHostMemoryHistory,
@@ -310,13 +311,23 @@ export const commitHandler: express.RequestHandler = async (req, res) => {
     }
 
     const results = [];
-    for (const event of rawEvents) {
+    const signedBody = canonicalSignedBody(signedFields);
+    for (const [eventIndex, event] of rawEvents.entries()) {
       // Each event's own `namespace` field is its write target (e.g. the
       // shared root namespace groups live under) -- a completely different
       // thing from body.namespace above (the CALLER's claimed identity).
       // Events are passed through exactly as sent; nothing to strip here.
       try {
         const memory = appendSemanticMemory(event);
+        // claim/writeEvidence.ts: the one signature verified above covers every event; each memory keeps it.
+        recordWriteEvidence({
+          memory,
+          route: "commit",
+          eventIndex,
+          signer: { identityHash: claim.identityHash, publicKey: String(claim.publicKey || "") },
+          signedBody,
+          signature: String(body.signature || ""),
+        });
         results.push({ ok: true, memory });
       } catch (err) {
         results.push({ ok: false, error: String(err) });

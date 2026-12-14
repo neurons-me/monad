@@ -1,5 +1,6 @@
 import { listSemanticMemoriesByRootNamespace, type SemanticMemoryRow } from "../claim/memoryStore.js";
 import { getClaim } from "../claim/records.js";
+import { describeWriteEvidence, getWriteEvidence } from "../claim/writeEvidence.js";
 import { getRootNamespace } from "../kernel/manager.js";
 import { composeProjectedNamespace, normalizeNamespaceIdentity } from "../namespace/identity.js";
 
@@ -14,6 +15,11 @@ export type LedgerBlockRow = {
   authorIdentityHash?: string;
   authorPublicKey?: string;
   signature?: string | null;
+  /** "signed": the write's own verified signature was kept (claim/writeEvidence.ts) and signedBy says who signed it.
+   *  "current-claim": no evidence was kept (older writes, unsigned or internal writes); the author fields only name
+   *  whoever holds the namespace's claim NOW, which says nothing about who wrote this. */
+  attribution?: "signed" | "current-claim";
+  signedBy?: ReturnType<typeof describeWriteEvidence>["signedBy"];
 };
 
 function resolveProjectedNamespaceFromRootMemory(row: SemanticMemoryRow): string {
@@ -44,6 +50,18 @@ function resolveAuthor(row: SemanticMemoryRow): {
   };
 }
 
+function blockAuthorship(row: SemanticMemoryRow) {
+  const evidence = getWriteEvidence(row.namespace, String(row.hash || ""), Number(row.timestamp || 0));
+  if (!evidence) return { signature: row.signature ?? null, ...resolveAuthor(row), attribution: "current-claim" as const };
+  const described = describeWriteEvidence(evidence);
+  return {
+    signature: evidence.signature,
+    authorIdentityHash: evidence.signer.identityHash,
+    authorPublicKey: evidence.signer.publicKey,
+    ...described,
+  };
+}
+
 function semanticRowToBlock(row: SemanticMemoryRow): LedgerBlockRow {
   return {
     memoryHash: String(row.hash || ""),
@@ -53,8 +71,7 @@ function semanticRowToBlock(row: SemanticMemoryRow): LedgerBlockRow {
     path: String(row.path || ""),
     operator: row.operator ?? null,
     value: row.data,
-    signature: row.signature ?? null,
-    ...resolveAuthor(row),
+    ...blockAuthorship(row),
   };
 }
 

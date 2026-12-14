@@ -3,7 +3,25 @@ import { getKernel, kernelPathFor } from "../kernel/manager.js";
 import { createEnvelope, createErrorEnvelope } from "../http/envelope.js";
 import { normalizeHttpRequestToMeTarget } from "../http/meTarget.js";
 import { resolveNamespace } from "../http/namespace.js";
+import { listSemanticMemoriesByNamespace } from "../claim/memoryStore.js";
+import { canonicalizeWritePath } from "../claim/replay.js";
+import { describeWriteEvidence, getWriteEvidence } from "../claim/writeEvidence.js";
 import { mayReachGatewayRecords, mayReadGatewayRecords, withoutGatewayRecordIndex, withoutGatewayRecordRows } from "../http/gatewayRecordDisclosure.js";
+
+// Who wrote the value now at `path`: the last memory written exactly there, and the evidence kept for it
+// (claim/writeEvidence.ts) with its signed body, so the caller can re-verify the signature itself. A value that is
+// derived (or written before evidence was kept) answers "current-claim" / no write, never a guessed author.
+function lastWriteAuthorship(namespace: string, path: string) {
+  const want = canonicalizeWritePath(path);
+  const rows = listSemanticMemoriesByNamespace(namespace, { prefix: want, limit: 5_000 });
+  const last = [...rows].reverse().find((row) => canonicalizeWritePath(String(row.path || "")) === want);
+  if (!last) return { write: null };
+  const evidence = getWriteEvidence(last.namespace, String(last.hash || ""), Number(last.timestamp || 0));
+  return {
+    write: { memoryHash: last.hash, timestamp: last.timestamp, path: last.path },
+    ...describeWriteEvidence(evidence, { withSignedBody: true }),
+  };
+}
 
 // POST /explain — generic kernel provenance lookup. Not netget-specific:
 // any app that mounts a `this.gui` Inspector against a real `me` object
@@ -38,7 +56,7 @@ export const explainRequestHandler: express.RequestHandler = async (req, res) =>
         return res.json(createEnvelope(target, { path, explanation: { path, expr: null, derivation: null, meta: { dependsOn: [] } } }));
       }
     }
-    return res.json(createEnvelope(target, { path, explanation }));
+    return res.json(createEnvelope(target, { path, explanation, authorship: lastWriteAuthorship(namespace, path) }));
   } catch (error) {
     return res.status(500).json(createErrorEnvelope(target, {
       error: "EXPLAIN_FAILED",

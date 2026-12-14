@@ -102,7 +102,7 @@ const KEYCHAIN_OPERATIONS_BRANCH = "keychain.operations";
 // Duplicated from syncHandler.ts's rawEd25519PublicKeyToPem (not exported
 // there) rather than imported across a handler/claim layering boundary —
 // same fixed SPKI DER prefix for Ed25519 (RFC 8410), same conversion.
-function rawEd25519PublicKeyToPem(rawPublicKeyBase64Url: string): string | null {
+export function rawEd25519PublicKeyToPem(rawPublicKeyBase64Url: string): string | null {
   try {
     const normalized = String(rawPublicKeyBase64Url || "").replace(/-/g, "+").replace(/_/g, "/");
     const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");

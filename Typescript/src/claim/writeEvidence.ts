@@ -39,7 +39,7 @@ export interface WriteEvidence {
   /** The exact canonical string the signature was verified against. */
   signedBody: string;
   signature: string;
-  /** The grant the write was accepted under; null while only the claim holder may write. */
+  /** The grant the write was accepted under (`nodeGrants.<id>`, writeGrants.ts); null when the claim holder wrote. */
   grant: string | null;
 }
 
@@ -124,6 +124,9 @@ export function verifyWriteEvidence(record: WriteEvidence): { verified: boolean;
   }
   if (record.route === "write") {
     if (normalizeNamespaceIdentity(String(body.namespace || "")) !== record.namespace) return { verified: false, reason: "NAMESPACE_MISMATCH" };
+    // A write under a grant names that grant inside what the executor signed; one without names none.
+    const signedGrant = String(body.grantId ?? "").trim();
+    if ((record.grant ?? "") !== (signedGrant ? `nodeGrants.${signedGrant}` : "")) return { verified: false, reason: "GRANT_MISMATCH" };
     if (canonicalizeWritePath(extractLegacyWritePath(body)) !== record.path) return { verified: false, reason: "PATH_MISMATCH" };
   } else {
     const events = Array.isArray(body.events) ? body.events : [];

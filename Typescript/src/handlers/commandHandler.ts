@@ -1,4 +1,5 @@
 import type express from "express";
+import { NODE_GRANTS_BRANCH, authorizeGrantedWrite, checkGrantRecordWrite, isNodeGrantPath } from "../claim/writeGrants.js";
 import { canonicalSignedBody, recordWriteEvidence } from "../claim/writeEvidence.js";
 import { claimRequestHandler, openRequestHandler } from "../http/claims.js";
 import { claimNamespace, getClaim, isOwnRootNamespace, openNamespace } from "../claim/records.js";
@@ -323,14 +324,32 @@ export const rootCommandHandler: express.RequestHandler = async (req, res) => {
     return res.status(403).json(createErrorEnvelope(target, { error: "KEYS_PATH_REQUIRES_CLAIM" }));
   }
 
+  // nodeGrants.* (claim/writeGrants.ts): a grant lets an executor write here, so it may only exist once the namespace
+  // has an owner to grant it -- planted before the claim, it would survive into the claimed namespace.
+  if (isNodeGrantPath(normalizedCandidatePath) && !claim) {
+    return res.status(403).json(createErrorEnvelope(target, { error: "NODE_GRANTS_REQUIRE_CLAIM" }));
+  }
+
+  // Who this write is accepted from: the claim holder, or an executor under a grant of theirs (writeGrants.ts).
+  let writer: { signer: { identityHash: string; publicKey: string }; grant: string | null } | null = null;
   if (claim) {
-    const authorized = isNamespaceWriteAuthorized({
-      claimIdentityHash: claim.identityHash,
-      claimPublicKey: claim.publicKey,
-      body,
-    });
-    if (!authorized) {
-      return res.status(403).json(createErrorEnvelope(target, { error: "NAMESPACE_WRITE_FORBIDDEN" }));
+    const grantId = String((body as Record<string, unknown>).grantId ?? "").trim();
+    if (grantId) {
+      const granted = authorizeGrantedWrite(namespace, grantId, normalizedCandidatePath, body as Record<string, unknown>);
+      if (!granted.ok) {
+        return res.status(403).json(createErrorEnvelope(target, { error: granted.error }));
+      }
+      writer = { signer: granted.signer, grant: `${NODE_GRANTS_BRANCH}.${granted.grantId}` };
+    } else {
+      const authorized = isNamespaceWriteAuthorized({
+        claimIdentityHash: claim.identityHash,
+        claimPublicKey: claim.publicKey,
+        body,
+      });
+      if (!authorized) {
+        return res.status(403).json(createErrorEnvelope(target, { error: "NAMESPACE_WRITE_FORBIDDEN" }));
+      }
+      writer = { signer: { identityHash: claim.identityHash, publicKey: String(claim.publicKey || "") }, grant: null };
     }
 
     // isNamespaceWriteAuthorized() only ever proves "the claim holder signed
@@ -359,6 +378,14 @@ export const rootCommandHandler: express.RequestHandler = async (req, res) => {
         expectedHeadHash,
       }));
     }
+  }
+
+  // A grant record's shape, checked only once the writer is known to be its owner (above): an executor trying to
+  // write one is refused as unauthorized, never told what a valid record would look like.
+  if (isNodeGrantPath(normalizedCandidatePath)) {
+    const source = (body.payload && typeof body.payload === "object" && !Array.isArray(body.payload) ? body.payload : body) as Record<string, unknown>;
+    const grantError = checkGrantRecordWrite(normalizedCandidatePath, "value" in source ? source.value : (body as Record<string, unknown>).value);
+    if (grantError) return res.status(400).json(createErrorEnvelope(target, { error: grantError }));
   }
 
   const blockIdentityHash = claim
@@ -399,11 +426,12 @@ export const rootCommandHandler: express.RequestHandler = async (req, res) => {
 
   // What was verified above, kept next to the memory it produced (claim/writeEvidence.ts): who signed this write
   // stays provable after the claim changes hands. Only signed writes to a claimed namespace have any to keep.
-  if (claim) {
+  if (writer) {
     recordWriteEvidence({
       memory: entry,
       route: "write",
-      signer: { identityHash: claim.identityHash, publicKey: String(claim.publicKey || "") },
+      signer: writer.signer,
+      grant: writer.grant,
       signedBody: canonicalSignedBody(body as Record<string, unknown>),
       signature: String((body as Record<string, unknown>).signature || ""),
     });

@@ -143,7 +143,7 @@ Returns all registered monads on this surface. Used by the `surface[]` mesh reso
 ## Requires this.me
 
 monad.ai needs `this.me` **>= 4.2.0** (runtime-declared spaces). The floor is declared where dependencies are
-resolved (`"this.me": "workspace:^4.2.0"`) and checked again at every start, so an older `this.me` is refused
+resolved (`"this.me": "^4.2.0"`) and checked again at every start, so an older `this.me` is refused
 instead of failing later on a missing function.
 
 The two faults are different and read differently:

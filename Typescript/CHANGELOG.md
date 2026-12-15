@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 3.0.1
 
 ### Security
 
@@ -25,3 +25,36 @@
 - **`/inspect` and `/api/v1/sync` are internal now.** They require the gateway's internal token
   (`x-monad-internal-token`); anonymous requests get 403 (`INSPECT_FORBIDDEN`, `SYNC_FORBIDDEN`). `/api/v1/sync`
   caps `limit` at 2000.
+
+### Access and claims
+
+- **Unclosed write and control paths are closed.** `Origin: null` no longer gets through the `/__monads` control
+  plane, the unauthenticated session/host-verify flow is disabled, and the legacy `POST /users` (unauthenticated
+  writes into any namespace) is closed. Monad orders over HTTP stay closed until they are signed through .me.
+- **The open `/__fetch` proxy is removed.** this.url's local reader is mounted at `/url/read`, opt-in.
+- **Identity is anchored in kernel state.** `identityHash` is bound to its claim and gateway authority to the
+  anchored namespace; the anchor is the only source of identity links, and contradictions refuse. A proof's
+  freshness comes only from its signed timestamp.
+- **`keys.*` is refused while the namespace has no claim.** A monad's claims can be re-issued under a new root
+  before its namespace changes. The default claim directory follows `ME_STATE_DIR` when it is set.
+- **Public reads disclose less.** Claim status says only whether a namespace is claimed, surface reads no longer
+  list requests, gateway records are reserved to the internal service in every read output, and
+  `GET /api/v1/namespace-owner` is removed.
+- **Mesh announces fail closed; the bridge refuses loopback/private destinations.**
+- **Write guards reserve `daemon.*`** and compare paths the way the kernel reads them.
+- The operator `=` stores the value it is given, never re-evaluated as a formula.
+- A root read for a name this monad does not resolve is no longer answered from the root's storage.
+
+### Startup
+
+- Declared spaces are validated at startup. monad.ai declares that it needs this.me >= 4.2.0 and refuses an
+  incompatible one with its own error.
+- A monad started with `--namespace localhost` runs as localhost.
+- The monad serves only its configured interface and keeps its state private.
+
+### Other
+
+- Gateway main server: `netget.main.server.name` is a public path, and only the gateway owner's signature changes it.
+- Telemetry keeps one aggregate per window, never a memory per request.
+- Performance: the kernel memory log is no longer copied on every request.
+- Package metadata completed and licensed MIT; dependency ranges are publishable (`cleaker ^4.0.1`, `this.me ^4.2.0`).

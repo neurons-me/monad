@@ -1,5 +1,45 @@
 # Changelog
 
+## Unreleased
+
+### The machine is the root
+
+- **With nothing stated, the root is `localhost`.** A new monad (no `--namespace`, no `ME_NAMESPACE`, no self identity)
+  is rooted at the machine itself: `localhost`, reached at `127.0.0.1`. Before, it was the machine's hostname. A
+  recorded monad keeps the namespace it was recorded under; a monad already running is not changed.
+- **The hostname is derived from `localhost`, not a second root.** While the root is `localhost`, the machine's hostname
+  (`os.hostname()`, or `MONAD_MACHINE_HOSTNAME`; a bare name also in its `.local` form) is recognized as this
+  installation's own: `alice.<hostname>` keeps its claim, its keychain and its gateway after a monad that was rooted at
+  its hostname restarts with `ME_NAMESPACE=localhost`. It shares the root's storage (`users.<handle>`, where the data
+  already was), and the monad reports it to netget as an alias so its surface still resolves. Nothing else is added:
+  a monad rooted at a public name derives nothing, and a foreign name stays foreign.
+- **One handle, one owner across those names.** `<handle>.localhost` and `<handle>.<hostname>` (and the bare root and
+  hostname) can't be claimed by two different identities: the second gets `NAMESPACE_TAKEN`.
+- **One root rule, resolved once (`src/kernel/self.ts`).** The root used to be computed in six places with three
+  precedence orders (kernel manager, namespace identity -- which appended `.local` --, the CLI, host namespace
+  mapping, disclosure origin, bootstrap). Now `freezeSelf()` runs once at startup and every site reads
+  `resolveSelf()`: the stated namespace, else `ME_NAMESPACE`, else `MONAD_ROOTSPACE`, else `MONAD_LOCAL_ALIAS_ROOT`,
+  else a self identity the process was started with, else `localhost`. It writes nothing to `process.env`, and
+  later changes there don't move it. `MONAD_SELF_HOSTNAME` and the hostname are never the root.
+- **self.json no longer records `<hostname>.local` as the monad's identity.** A fresh one records the root. An existing
+  one that records a local name (`<hostname>.local`, `monad-<hex>.local`) is rewritten at boot, while the root is
+  localhost: the identity becomes `localhost` and the old name is kept in `aliases`. That name enters the frozen
+  family at boot as a legacy alias, read from disk and never from a request, so after the machine is renamed
+  `alice.<old-hostname>.local` still resolves to `users.alice`, on this boot and the next ones. A public root
+  takes no legacy alias.
+- **The kernel's own names are one set.** `namespaceToKernelPrefix` and `isRecognizedOwnRootConstant` both read the
+  root plus its derived names; a `MONAD_SELF_IDENTITY` written into the environment after startup is no longer
+  "own". Root memories are seeded under the root, not under self.json's identity.
+
+### Gateway authority
+
+- **`POST /api/v1/gateway/:id/bootstrap` accepts me-proof/2.** A `call` of kind `netget.gateway.bootstrap`, signed by
+  the identity agent and sent as `X-Me-Proof` with the body `{ challenge, gatewayId }`, is verified here on its own:
+  audience = this monad's origin, path, bodyHash over gatewayId and challenge, namespace, identityHash, keyId, a
+  one-time nonce, lifetime at most 10 minutes, and the live keychain key. The v1 body keeps working.
+- **The owner gets its scopes.** Bootstrap writes the owner's grants as the full owner set (`OWNER_CLAIM_SCOPES`, the
+  same list as netget's, including `gateway:control:logs-read`) instead of `[]`.
+
 ## 3.0.1
 
 ### Security

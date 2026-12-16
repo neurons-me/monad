@@ -72,9 +72,12 @@ import { getClaim } from "./records.js";
 import { readSemanticBranchForNamespace } from "./memoryStore.js";
 import { isNamespaceWriteAuthorized } from "./replay.js";
 import { getKeychainKey } from "./keychain.js";
+import { verifyProof } from "this.me";
+import { checkBootstrapProofV2, type V2Proof } from "./meProofV2.js";
 import {
   getKernel,
   getKernelStateDir,
+  getOwnRootFamily,
   getRootNamespace,
   isRecognizedOwnRootConstant,
   readDurableSnapshotValue,
@@ -134,6 +137,23 @@ export type GatewayAuthorityResult<T> =
   | { ok: false; error: GatewayAuthorityError };
 
 const GATEWAY_ROOT = "daemon.gateways";
+
+/**
+ * What the owner of a gateway holds once it is bootstrapped: every admin scope plus reading the gateway's logs.
+ * The SAME list as netget's OWNER_CLAIM_SCOPES (modules/netget/Typescript/src/modules/NetGetX/Auth/
+ * GatewayClaimsManager.ts: FULL_ADMIN_SCOPES + 'gateway:control:logs-read'); the strings stay opaque here.
+ */
+export const OWNER_CLAIM_SCOPES: readonly string[] = Object.freeze([
+  "domains:read",
+  "domains:write",
+  "apps:read",
+  "apps:write",
+  "routes:read",
+  "routes:write",
+  "gateway:read",
+  "gateway:write",
+  "gateway:control:logs-read",
+]);
 // Anti-replay window for nonce-based operations (grant/revoke/transfer) —
 // same value as keychain.ts's REPLAY_WINDOW_MS, no reason to diverge.
 const REPLAY_WINDOW_MS = 120_000;
@@ -264,7 +284,13 @@ function consumeNonce(scope: string, actor: string, nonce: string): void {
  * cannot be moved apart from the root's.
  */
 export function rootOwnerIdentity(): string | null {
-  return getClaim(getRootNamespace())?.identityHash || null;
+  // The root first; then a name derived from it (the hostname of a localhost-rooted machine), whose claim a monad that
+  // was rooted at its hostname before carries -- the same owner, not an unowned root anyone could take.
+  for (const root of getOwnRootFamily()) {
+    const owner = getClaim(root)?.identityHash;
+    if (owner) return owner;
+  }
+  return null;
 }
 
 /** Who owns this gateway: the root's owner once the root is claimed, the branch's own record until then. */
@@ -394,6 +420,88 @@ export function bootstrapGatewayAuthority(input: BootstrapGatewayAuthorityInput)
   });
   if (!authorized) return { ok: false, error: "PROOF_INVALID" };
 
+  return completeBootstrap({ gatewayId, namespace, identityHash, publicKey: key.publicKey, challenge: input.challenge, username: input.username });
+}
+
+// ─── bootstrap, me-proof/2 ──────────────────────────────────────────────
+
+export interface BootstrapGatewayAuthorityV2Input {
+  gatewayId: string;
+  /** The decoded X-Me-Proof header (this.me decodeProofHeader). */
+  proof: V2Proof;
+  /** The request body exactly as received: must be { challenge, gatewayId }, the body the proof's bodyHash covers. */
+  body: unknown;
+  /** The origins this monad answers on -- the only audiences a proof meant for it can name. */
+  audiences: string[];
+  now?: number;
+}
+
+/**
+ * The same bootstrap, authorized by a me-proof/2 "call" (kind netget.gateway.bootstrap) that the identity agent
+ * signed instead of a v1 message. Verified here independently, with the same equivalence netget checks before
+ * forwarding: domain (audience = this monad), namespace, identityHash, keyId, one-time nonce, expiry, and the act
+ * itself (path + bodyHash over gatewayId and challenge); then the live keychain key named by the proof must be active
+ * and must have signed the exact bytes. From there it is the v1 path, unchanged (completeBootstrap).
+ */
+export async function bootstrapGatewayAuthorityV2(input: BootstrapGatewayAuthorityV2Input): Promise<GatewayAuthorityResult<GatewayAuthorityRecord>> {
+  const gatewayId = String(input.gatewayId || "").trim();
+  if (!gatewayId) return { ok: false, error: "GATEWAY_ID_REQUIRED" };
+  if (!input.proof) return { ok: false, error: "PROOF_REQUIRED" };
+
+  const checked = checkBootstrapProofV2(input.proof, {
+    gatewayId,
+    body: input.body,
+    audiences: input.audiences,
+    now: input.now,
+  });
+  if (!checked.ok) return { ok: false, error: "PROOF_INVALID" };
+  const { fields, challenge } = checked;
+
+  const namespace = normalizeNamespaceIdentity(fields.namespace);
+  if (!namespace) return { ok: false, error: "NAMESPACE_REQUIRED" };
+  const identityHash = fields.identityHash.trim();
+  const keyId = fields.keyId.trim();
+  if (!identityHash || !keyId) return { ok: false, error: "IDENTITY_MISMATCH" };
+
+  if (!isNamespaceLocalToThisInstallation(namespace)) {
+    return { ok: false, error: "NAMESPACE_NOT_LOCAL_TO_THIS_INSTALLATION" };
+  }
+
+  const claim = getClaim(namespace);
+  if (!claim) return { ok: false, error: "CLAIM_REQUIRED" };
+  if (claim.identityHash !== identityHash) return { ok: false, error: "IDENTITY_MISMATCH" };
+
+  const key = getKeychainKey(namespace, keyId);
+  if (!key) return { ok: false, error: "ACTING_KEY_NOT_FOUND" };
+  if (key.authorization !== "active") return { ok: false, error: "ACTING_KEY_REVOKED" };
+
+  if (isReplayed(`bootstrap:${gatewayId}`, identityHash, challenge)) return { ok: false, error: "REPLAY_REJECTED" };
+  if (isReplayed(`bootstrap-v2:${gatewayId}`, identityHash, fields.nonce)) return { ok: false, error: "REPLAY_REJECTED" };
+
+  if (!(await verifyProof(key.publicKey, input.proof))) return { ok: false, error: "PROOF_INVALID" };
+  // Re-check the replay book after the await: two copies of the same proof racing must not both pass.
+  if (isReplayed(`bootstrap-v2:${gatewayId}`, identityHash, fields.nonce)) return { ok: false, error: "REPLAY_REJECTED" };
+  consumeNonce(`bootstrap-v2:${gatewayId}`, identityHash, fields.nonce);
+
+  // v1 carries the handle as an unsigned convenience field; v2 has none, so it is the namespace's own handle.
+  const handle = namespace.includes(".") ? namespace.slice(0, namespace.indexOf(".")) : undefined;
+  return completeBootstrap({ gatewayId, namespace, identityHash, publicKey: key.publicKey, challenge, username: handle });
+}
+
+/**
+ * Everything after the proof has been verified (v1 or v2): root-owner and first-write-wins rules, installation
+ * authorization, the durable write. Moved out of bootstrapGatewayAuthority unchanged so both proofs share it.
+ */
+function completeBootstrap(ctx: {
+  gatewayId: string;
+  namespace: string;
+  identityHash: string;
+  publicKey: string;
+  challenge: string;
+  username?: string;
+}): GatewayAuthorityResult<GatewayAuthorityRecord> {
+  const { gatewayId, namespace, identityHash, challenge } = ctx;
+
   // Durable-verified, not the in-memory read: see readDurableGatewayAuthority()'s
   // own doc comment for why a phantom in-memory-only owner must never be
   // trusted at this specific decision point.
@@ -438,18 +546,21 @@ export function bootstrapGatewayAuthority(input: BootstrapGatewayAuthorityInput)
     if (!authResult.ok) return { ok: false, error: authResult.error };
   }
 
-  consumeNonce(`bootstrap:${gatewayId}`, identityHash, input.challenge);
+  consumeNonce(`bootstrap:${gatewayId}`, identityHash, challenge);
 
-  const username = input.username ? String(input.username).trim() : undefined;
+  const username = ctx.username ? String(ctx.username).trim() : undefined;
   const record: GatewayAuthorityRecord = existingDurable ?? emptyRecord(gatewayId);
   record.owner = identityHash;
   record.admins[identityHash] = true;
-  if (!record.grants[identityHash]) record.grants[identityHash] = [];
+  // The owner holds the whole owner scope set (OWNER_CLAIM_SCOPES) -- not []: an empty list left the owner of a freshly
+  // claimed gateway unable to do what an owner does (read its logs) until netget filled the gap locally.
+  const ownerGrants = record.grants[identityHash];
+  if (!Array.isArray(ownerGrants) || ownerGrants.length === 0) record.grants[identityHash] = [...OWNER_CLAIM_SCOPES];
   record.namespaces[identityHash] = namespace;
   // Stored PEM, matching this monad's own keychain/claim convention — netget's
   // materializeFromGatewayAuthority() converts to the raw base64url form its
   // own GatewayClaimsSnapshot.pubkeys map expects.
-  record.pubkeys[identityHash] = key.publicKey;
+  record.pubkeys[identityHash] = ctx.publicKey;
   if (username) record.usernames[identityHash] = username;
 
   if (!isFirstBootstrap) {

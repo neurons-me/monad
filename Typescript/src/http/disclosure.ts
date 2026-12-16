@@ -1,4 +1,5 @@
 import type express from "express";
+import { resolveSelf } from "../kernel/self.js";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -49,7 +50,7 @@ export function isDisclosureEnabled(): boolean {
 export function buildDisclosureOrigin(): DisclosureOrigin {
   return {
     monad_id: process.env.MONAD_ID || "",
-    namespace: process.env.MONAD_SELF_IDENTITY || process.env.ME_NAMESPACE || "unknown",
+    namespace: resolveSelf().root || "unknown",
     endpoint: process.env.MONAD_SELF_ENDPOINT || "",
     name: process.env.MONAD_NAME || undefined,
   };

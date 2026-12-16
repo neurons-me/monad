@@ -9,6 +9,7 @@
 import type express from "express";
 import {
   bootstrapGatewayAuthority,
+  bootstrapGatewayAuthorityV2,
   grantGatewayAdmin,
   readGatewayAuthority,
   revokeGatewayAdmin,
@@ -16,6 +17,7 @@ import {
   transferGatewayOwner,
   type GatewayAuthorityError,
 } from "../claim/gatewayAuthority.js";
+import { decodeProofHeader } from "this.me";
 
 const ERROR_STATUS: Record<GatewayAuthorityError, number> = {
   GATEWAY_ID_REQUIRED: 400,
@@ -59,8 +61,38 @@ export const getGatewayAuthorityHandler: express.RequestHandler = (req, res) => 
   return res.status(200).json({ ok: true, record });
 };
 
-export const bootstrapGatewayAuthorityHandler: express.RequestHandler = (req, res) => {
+/**
+ * The origins this monad answers on: the audience a me-proof/2 meant for it must name. Its own declared endpoint
+ * (MONAD_SELF_ENDPOINT, set at boot) and its loopback door on the port this request actually arrived at. Never the
+ * request's Host header: a proof is accepted only for an origin this process knows is its own.
+ */
+function ownOrigins(req: express.Request): string[] {
+  const out = new Set<string>();
+  try {
+    const endpoint = String(process.env.MONAD_SELF_ENDPOINT || "").trim();
+    if (endpoint) out.add(new URL(endpoint).origin);
+  } catch { /* not a URL: contributes nothing */ }
+  const port = Number(req.socket?.localPort || 0);
+  if (port > 0) {
+    out.add(`http://127.0.0.1:${port}`);
+    out.add(`http://localhost:${port}`);
+  }
+  return [...out];
+}
+
+export const bootstrapGatewayAuthorityHandler: express.RequestHandler = async (req, res) => {
   const body = (req.body ?? {}) as Record<string, unknown>;
+  // me-proof/2: the identity agent's signed "call", forwarded by netget as X-Me-Proof with the canonical body
+  // { challenge, gatewayId }. Verified on its own in gatewayAuthority.ts; a v1 body (no header) takes the v1 path.
+  const v2Header = req.get("x-me-proof");
+  if (v2Header) {
+    const proof = decodeProofHeader(v2Header);
+    const v2 = proof
+      ? await bootstrapGatewayAuthorityV2({ gatewayId: String(req.params.gatewayId || ""), proof, body: req.body, audiences: ownOrigins(req) })
+      : ({ ok: false, error: "PROOF_INVALID" } as const);
+    if (!v2.ok) return res.status(ERROR_STATUS[v2.error]).json({ ok: false, error: v2.error });
+    return res.status(201).json({ ok: true, record: v2.value });
+  }
   const result = bootstrapGatewayAuthority({
     gatewayId: String(req.params.gatewayId || ""),
     namespace: String(body.namespace || ""),

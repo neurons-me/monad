@@ -45,6 +45,7 @@ import {
   resolveSelfDispatch,
   type SelfNodeConfig,
 } from "../src/http/selfMapping";
+import { freezeSelf, resetSelfForTests } from "../src/kernel/self.js";
 
 // Fixed self configuration used across most tests.
 // In production, this comes from environment variables or the persisted self.json.
@@ -295,6 +296,9 @@ describe("self mapping", () => {
 
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "monad-self-"));
     const env: NodeJS.ProcessEnv = {}; // empty env — no pre-configured identity
+    // A monad started with nothing stated: its root is the machine, localhost (kernel/self.ts). The hostname is a
+    // name DERIVED from it, so self.json records "localhost", never "<hostname>.local" (2026-12-16).
+    freezeSelf({ env: {}, hostname: "Suis-MacBook-Air.local" });
 
     try {
       const loaded = loadSelfNodeConfig({
@@ -305,7 +309,7 @@ describe("self mapping", () => {
       });
 
       expect(loaded).not.toBeNull();
-      expect(loaded?.identity).toBe("suis-macbook-air.local");        // normalized hostname
+      expect(loaded?.identity).toBe("localhost");                      // the root, not <hostname>.local
       expect(loaded?.endpoint).toBe("http://suis-macbook-air.local:8161"); // derived endpoint
       expect(loaded?.configPath).toBe(path.join(cwd, "env/self.json")); // where config was written
       expect(env.MONAD_SELF_IDENTITY).toBe(loaded?.identity);           // env var set
@@ -330,6 +334,7 @@ describe("self mapping", () => {
       expect(reloaded?.identity).toBe(loaded?.identity); // same identity after restart
 
     } finally {
+      resetSelfForTests();
       // Clean up temp directory
       fs.rmSync(cwd, { recursive: true, force: true });
     }

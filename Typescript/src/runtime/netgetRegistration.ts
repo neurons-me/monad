@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import type { MonadBootstrapResult, MonadLogger } from "../bootstrap.js";
 import { resolveMeIdentityHash } from "../identity/meIdentity.js";
+import { getDerivedRootNamespaces } from "../kernel/manager.js";
 
 export interface MonadNetGetRegistration {
   id: string;
@@ -196,6 +197,9 @@ export function buildNetGetMonadRegistrationPayload(input: {
     normalizeToken(env.NETGET_PUBLIC_HOST),
     normalizeToken(env.PUBLIC_HOST),
     normalizeToken(env.PUBLIC_DOMAIN),
+    // The names derived from a localhost machine root (its hostname): the gateway finds this monad's surface for
+    // alice.<hostname> as well as for alice.localhost (kernel/manager.ts getDerivedRootNamespaces).
+    ...getDerivedRootNamespaces(),
   ]);
   const claimedNamespaces = unique([
     self?.identity,

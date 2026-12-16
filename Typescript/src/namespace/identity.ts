@@ -1,6 +1,6 @@
-import os from "os";
 // @ts-ignore — cleaker ships named exports at runtime but its .d.ts only declares a default
 import { composeNamespace, parseNamespaceExpression } from "cleaker";
+import { resolveSelf } from "../kernel/self.js";
 
 export interface NamespaceIdentityParts {
   host: string;
@@ -83,25 +83,8 @@ function tryParseNamespace(raw: string) {
 }
 
 function resolveLocalNamespaceRoot(): string {
-  const configured = normalizeRawNamespace(
-    process.env.MONAD_LOCAL_ALIAS_ROOT ||
-      process.env.ME_NAMESPACE ||
-      process.env.MONAD_SELF_IDENTITY ||
-      process.env.MONAD_SELF_HOSTNAME ||
-      "",
-  );
-  if (configured) {
-    const parsed = tryParseNamespace(configured);
-    const constant = stripPort(parsed?.constant || configured);
-    if (constant) return constant;
-  }
-
-  const host = normalizeHostLike(String(os.hostname() || ""));
-  if (host) {
-    return host.includes(".") ? host : `${host}.local`;
-  }
-
-  return DEFAULT_LOCAL_NAMESPACE_ROOT;
+  // A loopback host is this machine's root: the one kernel/self.ts resolved at startup (localhost unless stated).
+  return resolveSelf().root;
 }
 
 function canonicalizeNamespaceConstant(input: unknown): string {

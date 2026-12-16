@@ -1,6 +1,6 @@
 import ME from "this.me";
 import { parseNamespaceExpression } from "cleaker";
-import os from "os";
+import { MACHINE_ROOT, resolveSelf, resetSelfForTests } from "./self.js";
 import {
   readFileSync,
   writeFileSync,
@@ -259,14 +259,38 @@ export function kernelReady(): boolean {
 }
 
 export function getRootNamespace(): string {
-  const explicit = String(
-    process.env.ME_NAMESPACE ||
-      process.env.MONAD_SELF_IDENTITY ||
-      process.env.MONAD_SELF_HOSTNAME ||
-      os.hostname() ||
-      "",
-  ).trim();
-  return normalizeNamespaceRootName(explicit) || "unknown";
+  // One rule, one place (kernel/self.ts): the stated root, else the machine itself, localhost.
+  return resolveSelf().root || "unknown";
+}
+
+/**
+ * The machine is the root. `localhost` is the machine's own name (127.0.0.1 is its door), so a monad whose root is
+ * `localhost` is the machine root, always a final node. The machine's hostname (e.g. suis-macbook-air.local) is NOT a
+ * second root that a reroot drops: it is another name DERIVED from localhost, served by this same installation.
+ * kernel/self.ts computes the list once at startup; here it is only read:
+ *
+ *   - it exists only while the root IS localhost, so a monad rooted at a public name (cleaker.me) derives nothing;
+ *   - its names come from this process's own machine, never from a request -- a foreign name stays foreign;
+ *   - a derived name shares the root's storage (alice.<host> and alice.localhost both live at users.alice), so a
+ *     handle is ONE handle across the root and its derived names (records.ts, siblingClaimHeldByAnother).
+ */
+export { MACHINE_ROOT };
+
+/** The names of this installation other than its root: those derived from it (the hostname) and its legacy aliases. */
+export function getDerivedRootNamespaces(): string[] {
+  const self = resolveSelf();
+  return self.family.filter((name) => name !== self.root);
+}
+
+/** True for a name of this installation other than its root: derived from it, or a legacy alias from self.json. */
+export function isDerivedRootConstant(constant: string): boolean {
+  const self = resolveSelf();
+  return Boolean(constant) && constant !== self.root && self.family.includes(constant);
+}
+
+/** The root, the names derived from it and its legacy aliases, root first: the only names this installation calls its own. */
+export function getOwnRootFamily(): string[] {
+  return [...resolveSelf().family];
 }
 
 // The only non-root shape namespaceToKernelPrefix() can ever produce --
@@ -284,9 +308,8 @@ export function namespaceToKernelPrefix(namespace: string): string {
     return "";
   }
 
-  const root = getRootNamespace();
   const constant = normalizeNamespaceRootName(parsed.constant);
-  if (constant !== root) return "";
+  if (!resolveSelf().family.includes(constant)) return "";
   if (parsed.prefix) return `${NON_ROOT_KERNEL_PREFIX_LABEL}.${parsed.prefix}`;
 
   // Root namespace — operate at kernel root.
@@ -452,34 +475,22 @@ export function ownerOfCanonicalPath(rootNamespace: string, canonicalPath: strin
 }
 
 /**
- * True when `constant` is one of the namespace strings THIS PROCESS itself
- * is explicitly bound to -- never anything a caller/request can supply.
+ * True when `constant` is one of the names THIS PROCESS is bound to -- never anything a caller/request can supply.
  *
- * Two, not one: getRootNamespace() (ME_NAMESPACE-first) is the semantic
- * root callers write user data under. Separately, http/selfMapping.ts's
- * ensureSelfIdentityConfig() persists (or, on first run, generates) this
- * monad's own surface/self identity into process.env.MONAD_SELF_IDENTITY
- * at boot -- and bootstrap.ts's ensureRootSemanticBootstrap() deliberately
- * seeds ROOT_SCHEMA_SEEDS under THAT identity (config.selfNodeConfig on a
- * fresh install where no ME_NAMESPACE-matching self.json exists yet), not
- * under getRootNamespace(). That's pre-existing, intentional behavior
- * (confirmed live: it broke 5 real test files the first time this guard
- * shipped without knowing about it) -- both values are explicit,
- * server-side bindings this process set for itself during its own
- * bootstrap, never attacker-suppliable input, so both are legitimately
- * "not foreign" here. This is the "vinculación explícita" the review asked
- * for in place of a silent fallback: two concretely-named, process-owned
- * env values, not "anything that happens to collapse to root storage."
+ * It used to be two env values (ME_NAMESPACE-first root, plus MONAD_SELF_IDENTITY, which self.json wrote back at boot
+ * as <hostname>.local and bootstrap seeded under). Now it is the frozen self (kernel/self.ts): the root and the names
+ * derived from it -- exactly the set namespaceToKernelPrefix() maps to this kernel, so the two can never disagree.
+ * A stated self identity (options.selfIdentity / MONAD_SELF_IDENTITY set by whoever started the process) is part of
+ * that rule, as the root when nothing else is stated; bootstrap seeds under the root.
  */
 export function isRecognizedOwnRootConstant(constant: string): boolean {
-  if (!constant) return false;
-  if (constant === getRootNamespace()) return true;
-  const selfIdentity = normalizeNamespaceRootName(String(process.env.MONAD_SELF_IDENTITY || ""));
-  return Boolean(selfIdentity) && constant === selfIdentity;
+  // The same set namespaceToKernelPrefix() maps to this kernel: the root and the names derived from it.
+  return Boolean(constant) && resolveSelf().family.includes(constant);
 }
 
 export function resetKernelStateForTests(): void {
   _kernel = null;
+  resetSelfForTests();
   releaseStateDirLock();
   rmSync(getKernelStateDir(), { recursive: true, force: true });
 }

@@ -9,9 +9,10 @@ import { MAIN_SERVER_NAME_PATH, normalizeMainServerName, seedMainServerName } fr
 import { hasAnyGatewayOwner } from "./claim/gatewayAuthority.js";
 import { getKernel, getKernelStateDir } from "./kernel/manager.js";
 import { seedSelfMonadIndexEntry } from "./kernel/monadIndex.js";
-import { normalizeNamespaceIdentity, normalizeNamespaceRootName } from "./namespace/identity.js";
+import { normalizeNamespaceRootName } from "./namespace/identity.js";
+import { freezeSelf } from "./kernel/self.js";
 import { assertDeclaredSpacesValid, assertMeCapabilities } from "./runtime/hostResolver.js";
-import { loadSelfNodeConfig, type SelfNodeConfig } from "./http/selfMapping.js";
+import { loadSelfNodeConfig, readStoredSelfNames, type SelfNodeConfig } from "./http/selfMapping.js";
 import { defaultUsageLedger } from "./resources/usageLedger.js";
 import { defaultHostTelemetryLedger } from "./resources/hostTelemetryLedger.js";
 import { resolveTelemetryIntervalMs } from "./resources/telemetryPolicy.js";
@@ -198,6 +199,27 @@ export function resolveMonadRuntimeConfig(options: MonadOptions = {}): MonadRunt
     MONAD_CANONICAL_SPACE: env.MONAD_CANONICAL_SPACE,
   });
 
+  // Who this monad is, once: the root (stated, else localhost), the names derived from it, and the legacy aliases
+  // self.json on disk still records (kernel/self.ts). Read from what the process was started with and from that file,
+  // frozen before anything below writes to process.env, and never written back. The machine's hostname only ever
+  // DERIVES a name; it is never the root. The file is read here, never a request's Host.
+  const selfConfigPath = path.resolve(
+    cwd,
+    String(
+      resolveEnvValue(options, sourceEnv, "selfConfigPath", "MONAD_SELF_CONFIG_PATH") ||
+        ((resolveEnvValue(options, sourceEnv, "stateDir", "ME_STATE_DIR"))
+          ? path.join(String(resolveEnvValue(options, sourceEnv, "stateDir", "ME_STATE_DIR")), "self.json")
+          : "env/self.json"),
+    ),
+  );
+  const self = freezeSelf({
+    namespace: resolveEnvValue(options, sourceEnv, "namespace", "ME_NAMESPACE"),
+    selfIdentity: resolveEnvValue(options, sourceEnv, "selfIdentity", "MONAD_SELF_IDENTITY"),
+    hostname: options.hostname || sourceEnv.MONAD_MACHINE_HOSTNAME || os.hostname(),
+    env: { MONAD_LOCAL_ALIAS_ROOT: env.MONAD_LOCAL_ALIAS_ROOT, ...sourceEnv },
+    legacyAliases: readStoredSelfNames(selfConfigPath),
+  });
+
   writeEnv(env, "PORT", port);
   writeEnv(env, "MONAD_LISTEN_HOST", listenHost);
   writeEnv(env, "SEED", resolveEnvValue(options, sourceEnv, "seed", "SEED") || sourceEnv.ME_SEED);
@@ -231,9 +253,7 @@ export function resolveMonadRuntimeConfig(options: MonadOptions = {}): MonadRunt
     port,
   });
 
-  const localNamespaceRoot = normalizeNamespaceIdentity(
-    selfNodeConfig?.identity || env.ME_NAMESPACE || nodeHostname,
-  );
+  const localNamespaceRoot = self.root;
 
   return {
     cwd,
@@ -296,9 +316,8 @@ export async function bootstrapMonad(options: MonadOptions = {}): Promise<MonadB
   seedSelfMonadIndexEntry(config);
 
   const rebuiltProjectedClaims = rebuildProjectedNamespaceClaims();
-  const semanticBootstrapRoot = normalizeNamespaceRootName(
-    config.selfNodeConfig?.identity || config.localNamespaceRoot,
-  );
+  // Root memories go under the root (kernel/self.ts), not under whatever self.json recorded as the surface identity.
+  const semanticBootstrapRoot = normalizeNamespaceRootName(config.localNamespaceRoot);
   const seededSemanticBootstrap = ensureRootSemanticBootstrap(semanticBootstrapRoot);
   // The gateway's main server, as a public path of the root namespace.
   const mainServerSeed = seedMainServerName(semanticBootstrapRoot, config.mainServerName, {

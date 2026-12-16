@@ -3,6 +3,7 @@ import os from "os";
 import path from "path";
 import crypto from "crypto";
 import { normalizeNamespaceIdentity, parseNamespaceIdentityParts } from "../namespace/identity.js";
+import { isLegacyLocalName, normalizeRootConstant, resolveSelf } from "../kernel/self.js";
 
 export interface SelfNodeConfig {
   identity: string;
@@ -136,15 +137,11 @@ function normalizeNamespace(input: unknown) {
   return normalizeNamespaceIdentity(input);
 }
 
-function generateSelfIdentity(hostname: string) {
-  const normalizedHostname = normalizeToken(hostname);
-  if (normalizedHostname) {
-    return normalizedHostname.includes(".")
-      ? normalizedHostname
-      : `${normalizedHostname}.local`;
-  }
-
-  return `monad-${crypto.randomBytes(4).toString("hex")}.local`;
+function generateSelfIdentity() {
+  // A fresh self.json records this monad's root (kernel/self.ts: the stated root, else localhost). It used to record
+  // <hostname>.local, which made the machine's hostname a second "self" next to the root; the hostname is a name
+  // derived from localhost, not an identity of its own.
+  return resolveSelf().root;
 }
 
 function normalizeMonadProcessName(input: unknown) {
@@ -327,9 +324,10 @@ function ensureSelfIdentityConfig(input: {
   const monadName = inferMonadProcessName(input);
   if (monadName) input.env.MONAD_NAME = monadName;
   if (explicitIdentity) {
-    const config = monadName && !input.fileConfig.monadName
+    let config = monadName && !input.fileConfig.monadName
       ? { ...input.fileConfig, monadName }
       : input.fileConfig;
+    config = keepLegacyAliases(input.configPath, config);
     return ensureCleakerIdentityConfig({
       configPath: input.configPath,
       env: input.env,
@@ -346,7 +344,7 @@ function ensureSelfIdentityConfig(input: {
 
   const generated = {
     ...input.fileConfig,
-    identity: generateSelfIdentity(input.hostname),
+    identity: generateSelfIdentity(),
     monadName,
     endpoint: String(
       input.env.MONAD_SELF_ENDPOINT || input.fileConfig.endpoint || `http://${defaultEndpointHost}:${input.port}`,
@@ -369,6 +367,34 @@ function ensureSelfIdentityConfig(input: {
     env: input.env,
     fileConfig: generated,
   });
+}
+
+/**
+ * An older self.json recorded <hostname>.local (or monad-<hex>.local) as the identity. While this monad's root is
+ * localhost (kernel/self.ts), that name is a legacy alias: it is kept in "aliases" and the identity becomes localhost,
+ * so the next boot -- even after the machine is renamed -- still reads it from disk and alice.<old>.local keeps
+ * resolving. Nothing changes for a root that is not localhost, or for an identity that is not a local name.
+ */
+function keepLegacyAliases(configPath: string, fileConfig: Record<string, unknown>): Record<string, unknown> {
+  const self = resolveSelf();
+  if (self.root !== "localhost") return fileConfig;
+  const stored = normalizeRootConstant(fileConfig.identity);
+  const previous = Array.isArray(fileConfig.aliases) ? (fileConfig.aliases as unknown[]) : [];
+  const aliases: string[] = [];
+  for (const value of [...previous, stored]) {
+    const name = normalizeRootConstant(value);
+    if (isLegacyLocalName(name) && name !== self.root && !aliases.includes(name)) aliases.push(name);
+  }
+  const identityChanges = Boolean(stored) && stored !== "localhost" && isLegacyLocalName(stored);
+  if (!identityChanges && aliases.length === previous.length && aliases.every((a, i) => a === previous[i])) return fileConfig;
+  const next = {
+    ...fileConfig,
+    ...(identityChanges ? { identity: "localhost" } : {}),
+    ...(aliases.length ? { aliases } : {}),
+  };
+  fs.mkdirSync(path.dirname(configPath), { recursive: true });
+  fs.writeFileSync(configPath, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  return next;
 }
 
 function normalizeToken(input: unknown) {
@@ -739,6 +765,35 @@ function matchClause(
   return [];
 }
 
+/** Where self.json is: MONAD_SELF_CONFIG_PATH, else <ME_STATE_DIR>/self.json when a state dir is set, else env/self.json. */
+export function resolveSelfConfigPath(cwd: string, env: NodeJS.ProcessEnv): string {
+  const defaultSelfConfigPath = env.ME_STATE_DIR
+    ? path.join(env.ME_STATE_DIR, "self.json")
+    : "env/self.json";
+  return path.resolve(cwd, String(env.MONAD_SELF_CONFIG_PATH || defaultSelfConfigPath));
+}
+
+/**
+ * The names self.json on disk records for this installation: its identity and its "aliases". Read at startup, before
+ * the self is frozen, so an old <hostname>.local identity becomes a legacy alias of a localhost root (kernel/self.ts).
+ * Never throws; a missing or unreadable file gives [].
+ */
+export function readStoredSelfNames(configPath: string): string[] {
+  try {
+    if (!fs.existsSync(configPath)) return [];
+    const parsed = JSON.parse(fs.readFileSync(configPath, "utf8"));
+    if (!parsed || typeof parsed !== "object") return [];
+    const aliases = Array.isArray((parsed as Record<string, unknown>).aliases)
+      ? ((parsed as Record<string, unknown>).aliases as unknown[])
+      : [];
+    return [(parsed as Record<string, unknown>).identity, ...aliases]
+      .map((value) => (typeof value === "string" ? value.trim() : ""))
+      .filter(Boolean);
+  } catch {
+    return [];
+  }
+}
+
 export function loadSelfNodeConfig(input: {
   cwd: string;
   env: NodeJS.ProcessEnv;
@@ -756,13 +811,7 @@ export function loadSelfNodeConfig(input: {
   // unset, behavior is byte-for-byte unchanged — the real ambient monad,
   // which sets neither var, keeps resolving to "env/self.json" exactly as
   // before.
-  const defaultSelfConfigPath = input.env.ME_STATE_DIR
-    ? path.join(input.env.ME_STATE_DIR, "self.json")
-    : "env/self.json";
-  const configPath = path.resolve(
-    input.cwd,
-    String(input.env.MONAD_SELF_CONFIG_PATH || defaultSelfConfigPath),
-  );
+  const configPath = resolveSelfConfigPath(input.cwd, input.env);
 
   let fileConfig: Record<string, unknown> = {};
   if (fs.existsSync(configPath)) {

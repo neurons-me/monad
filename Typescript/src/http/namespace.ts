@@ -1,6 +1,7 @@
 import type express from "express";
 import { composeProjectedNamespace, isProjectableNamespaceRoot, normalizeNamespaceConstant, normalizeNamespaceIdentity, parseNamespaceIdentityParts, isReservedHandleLabel, stripWwwLabel } from "../namespace/identity.js";
 import { resolveHostToMeUri } from "../runtime/hostResolver.js";
+import { resolveSelf } from "../kernel/self.js";
 import { readRequestedNamespace } from "./requestedNamespace.js";
 
 export type ObserverRelationMode = "raw" | "self" | "observer" | "view";
@@ -42,11 +43,8 @@ function readLocalIdentityNamespace(hostnameOnly: string): string | null {
   const host = normalizeHostToken(hostnameOnly);
   if (!host) return null;
 
-  const identity = normalizeNamespaceIdentity(
-    process.env.MONAD_SELF_IDENTITY ||
-    process.env.ME_NAMESPACE ||
-    "",
-  );
+  // This monad's own root (kernel/self.ts), the one name every other site uses.
+  const identity = normalizeNamespaceIdentity(resolveSelf().root);
   if (!identity) return null;
 
   const aliases = new Set<string>([

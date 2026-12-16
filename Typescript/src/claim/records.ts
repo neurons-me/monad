@@ -1,6 +1,6 @@
 import crypto from "crypto";
 import { normalizeProofMessage, verifyEd25519Signature } from "this.me";
-import { getKernel, getKernelMemoryLog, getRootNamespace, isRecognizedOwnRootConstant } from "../kernel/manager.js";
+import { getKernel, getKernelMemoryLog, getOwnRootFamily, getRootNamespace, isDerivedRootConstant, isRecognizedOwnRootConstant } from "../kernel/manager.js";
 import { saveSnapshot } from "../kernel/manager.js";
 import {
   buildPersistentClaimBundle,
@@ -433,6 +433,27 @@ export function getClaim(namespace: string): ClaimRecord | undefined {
 }
 
 /** True when `namespace` IS this monad's own root (no handle in front of it), not a handle under it. */
+/**
+ * True when the same handle (or the bare root) is already claimed under ANOTHER name of this root's family -- the
+ * localhost machine root and the hostname derived from it (kernel/manager.ts getDerivedRootNamespaces) -- by an
+ * identity other than `identityHash`. Those names share one storage, so a second owner under another spelling would
+ * be a second writer of the first owner's data. Outside a family (any root that is not localhost) this is always false.
+ */
+export function siblingClaimHeldByAnother(namespace: string, identityHash: string): boolean {
+  const family = getOwnRootFamily();
+  if (family.length < 2) return false;
+  const parts = parseNamespaceIdentityParts(namespace);
+  const host = normalizeNamespaceRootName(parts.host);
+  if (!family.includes(host)) return false;
+  const handle = String(parts.username || "").trim().toLowerCase();
+  for (const other of family) {
+    if (other === host) continue;
+    const held = getClaim(handle ? handle + "." + other : other);
+    if (held && held.identityHash !== identityHash) return true;
+  }
+  return false;
+}
+
 export function isOwnRootNamespace(namespace: string): boolean {
   const parts = parseNamespaceIdentityParts(namespace);
   return !parts.username && isRecognizedOwnRootConstant(normalizeNamespaceRootName(parts.host));
@@ -495,6 +516,9 @@ export async function claimNamespace(input: NamespaceClaimInput): Promise<ClaimN
     }
     return { ok: false, error: "NAMESPACE_TAKEN" };
   }
+  // A name derived from the localhost root shares its storage (users.<handle>): the handle is one handle across the
+  // family, so it can't be claimed under one spelling by someone other than who holds it under another.
+  if (siblingClaimHeldByAnother(namespace, identityHash)) return { ok: false, error: "NAMESPACE_TAKEN" };
   const resolution = resolveIdentityAnchor(identityHash);
   if (resolution.kind === "ambiguous") {
     console.warn(`[claims] identity ${identityHash.slice(0, 12)}… has contradictory anchors (${resolution.reason}); claim refused`);
@@ -656,7 +680,12 @@ export async function openNamespace(input: NamespaceOpenInput): Promise<OpenName
   if (!payload) return { ok: false, error: "PROOF_MESSAGE_INVALID" };
   if (payload.namespace !== namespace) return { ok: false, error: "PROOF_NAMESPACE_MISMATCH" };
   // Audience binding, see this function's own header comment.
-  if (normalizeNamespaceRootName(payload.rootNamespace) !== getRootNamespace()) {
+  // A name derived from the localhost root (its hostname) is opened under that name: the proof's audience is then
+  // that derived name, and only when it is the namespace's own root.
+  const proofRoot = normalizeNamespaceRootName(payload.rootNamespace);
+  const audienceIsOwn = proofRoot === getRootNamespace()
+    || (isDerivedRootConstant(proofRoot) && normalizeNamespaceRootName(parseNamespaceIdentityParts(namespace).host) === proofRoot);
+  if (!audienceIsOwn) {
     return { ok: false, error: "PROOF_NAMESPACE_MISMATCH" };
   }
 

@@ -8,6 +8,7 @@ import { execFile, spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolveMeIdentityHash } from "../identity/meIdentity.js";
 import { normalizeNamespaceConstant } from "../namespace/identity.js";
+import { computeSelf } from "../kernel/self.js";
 // A namespace import, not a named one: against a this.me that predates validateKnownSpaces a named import is a
 // link error at load, and here an older this.me simply keeps the previous behaviour (see declaredLoopbackRoot).
 import * as ThisMe from "this.me";
@@ -101,17 +102,11 @@ export function normalizeMonadName(input?: string): string {
 }
 
 function resolveDefaultRootspace(): string {
-  // Use hostname as-is. On a local Mac os.hostname() returns suis-macbook-air.local
-  // (mDNS). On a server it returns the bare hostname (e.g. netget) or FQDN.
-  // Do NOT append .local — that is a valid mDNS suffix only on local networks,
-  // not appropriate for public servers. Set ME_NAMESPACE or --namespace explicitly.
-  return normalizeNamespaceConstant(
-    process.env.MONAD_ROOTSPACE ||
-      process.env.ME_NAMESPACE ||
-      process.env.MONAD_SELF_IDENTITY ||
-      process.env.MONAD_SELF_HOSTNAME ||
-      os.hostname(),
-  ) || "monad.local";
+  // The same rule the monad itself uses (kernel/self.ts computeSelf): a stated root (--namespace, ME_NAMESPACE,
+  // MONAD_ROOTSPACE, MONAD_LOCAL_ALIAS_ROOT, a stated self identity) wins, and a recorded monad keeps the namespace
+  // it was recorded under; with nothing stated, a NEW monad is rooted at the machine itself: localhost. The
+  // machine's hostname is never the root; the kernel derives it from localhost.
+  return computeSelf().root || "localhost";
 }
 
 export function getMonadRuntimeDir(name: string): string {

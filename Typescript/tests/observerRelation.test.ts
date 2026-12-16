@@ -46,6 +46,7 @@ import {
   resolveNamespaceProjectionRoot,
   resolveObserverRelation,
 } from "../src/http/namespace";
+import { freezeSelf, resetSelfForTests } from "../src/kernel/self.js";
 import {
   normalizeNamespaceIdentity,
   normalizeNamespaceRootName,
@@ -264,6 +265,9 @@ describe("observer relation routing", () => {
 
     process.env.MONAD_SELF_IDENTITY = "monad-9f094393.local";
     process.env.MONAD_SELF_HOSTNAME = "suis-macbook-air.local";
+    // The self identity is an input of the monad's ONE root rule (kernel/self.ts), read when the process starts --
+    // not whatever process.env says later. Start this "process" with it.
+    freezeSelf({ selfIdentity: "monad-9f094393.local", env: {} });
     process.env.MONAD_SELF_ENDPOINT = "http://localhost:8161";
     process.env.MONAD_SELF_TAGS = "local,primary,suis-macbook-air.local,localhost";
 
@@ -280,6 +284,7 @@ describe("observer relation routing", () => {
       expect(target.namespace).toBe("monad-9f094393.local");
       expect(target.nrp).toBe("me://monad-9f094393.local:read/profile.name");
     } finally {
+      resetSelfForTests();
       // Always restore env vars, even if the test throws
       if (previousIdentity === undefined) delete process.env.MONAD_SELF_IDENTITY;
       else process.env.MONAD_SELF_IDENTITY = previousIdentity;

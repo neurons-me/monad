@@ -52,24 +52,85 @@ function nav(root: any, path: string): any {
   return path.split(".").reduce((proxy: any, key: string) => proxy[key], root);
 }
 
+// ── Liveness is not memory ──────────────────────────────────────────────────
+// `last_seen` says "this monad answered recently". It changes every heartbeat
+// (the process's own, every 30 s) and every accepted announce of a remote
+// monad. The kernel is append-only: each write is a memory kept forever, so
+// writing an entry only to move `last_seen` grew the VM's snapshot by ~4 MB a
+// day (2,880 copies of the same entry; 121 MB measured 2026-12-16).
+//
+// So an entry is written to the kernel only when something other than
+// `last_seen` changes. A newer `last_seen` alone is kept here, in RAM, and
+// every read overlays it. After a restart this is empty: the stored
+// `last_seen` is the last real write, so a remote monad counts as live again
+// only once it announces again -- which is what liveness should mean.
+// Keyed by the kernel instance, so a fresh kernel starts with no liveness.
+const liveness = new WeakMap<object, Map<string, number>>();
+
+function livenessOf(kernel: unknown): Map<string, number> {
+  const k = kernel as object;
+  let m = liveness.get(k);
+  if (!m) { m = new Map(); liveness.set(k, m); }
+  return m;
+}
+
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value as object).filter((k) => (value as any)[k] !== undefined).sort()
+      .map((k) => `${JSON.stringify(k)}:${canonical((value as any)[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "null";
+}
+
+function sameExceptLastSeen(a: MonadIndexEntry, b: MonadIndexEntry): boolean {
+  const { last_seen: _a, ...ra } = a;
+  const { last_seen: _b, ...rb } = b;
+  return canonical(ra) === canonical(rb);
+}
+
+function withLiveness(kernel: unknown, entry: MonadIndexEntry): MonadIndexEntry {
+  const seen = livenessOf(kernel).get(monadKey(entry.monad_id));
+  return seen !== undefined && seen > (entry.last_seen ?? 0) ? { ...entry, last_seen: seen } : entry;
+}
+
+function readStoredEntry(kernel: unknown, monadId: string): MonadIndexEntry | undefined {
+  const result = (kernel as (path: string) => unknown)(`${INDEX_ROOT}.${monadKey(monadId)}`);
+  return result !== null && result !== undefined && typeof result === "object"
+    ? (result as MonadIndexEntry)
+    : undefined;
+}
+
 /**
  * Writes or replaces a monad index entry in the local `.me` kernel.
  *
  * The index is the fast structural layer: it answers "who could serve this
  * namespace?" before the scoring engine decides "who should serve it?"
+ *
+ * An entry that differs from the stored one only in `last_seen` is not written:
+ * its liveness is kept in RAM (see "Liveness is not memory" above). Returns
+ * whether the kernel was written.
  */
-export function writeMonadIndexEntry(entry: MonadIndexEntry, persist = false): void {
-  nav(getKernel(), `${INDEX_ROOT}.${monadKey(entry.monad_id)}`)(entry);
+export function writeMonadIndexEntry(entry: MonadIndexEntry, persist = false): boolean {
+  const kernel = getKernel();
+  const key = monadKey(entry.monad_id);
+  const stored = readStoredEntry(kernel, entry.monad_id);
+  const live = livenessOf(kernel);
+  if (stored && sameExceptLastSeen(stored, entry)) {
+    if (typeof entry.last_seen === "number") live.set(key, Math.max(live.get(key) ?? 0, entry.last_seen));
+    return false;
+  }
+  nav(kernel, `${INDEX_ROOT}.${key}`)(entry);
+  live.delete(key);
   if (persist) saveSnapshot();
+  return true;
 }
 
 /** Reads a single local-kernel monad index entry by stable monad id. */
 export function readMonadIndexEntry(monadId: string): MonadIndexEntry | undefined {
-  const kernelRead = getKernel() as unknown as (path: string) => unknown;
-  const result = kernelRead(`${INDEX_ROOT}.${monadKey(monadId)}`);
-  return result !== null && result !== undefined && typeof result === "object"
-    ? (result as MonadIndexEntry)
-    : undefined;
+  const kernel = getKernel();
+  const stored = readStoredEntry(kernel, monadId);
+  return stored ? withLiveness(kernel, stored) : undefined;
 }
 
 /**
@@ -95,8 +156,10 @@ export function listMonadIndex(): MonadIndexEntry[] {
     }
   }
 
+  const kernel = getKernel();
   return [...latest.values()]
     .filter((v): v is MonadIndexEntry => v !== null)
+    .map((v) => withLiveness(kernel, v))
     .sort(byRecency);
 }
 
@@ -141,7 +204,7 @@ export function seedSelfMonadIndexEntry(config: MonadRuntimeConfig): void {
   );
 }
 
-/** Updates the local heartbeat timestamp for this monad. */
+/** Updates the local heartbeat timestamp for this monad: in RAM only, never a new memory. */
 export function touchSelfMonadLastSeen(monadId: string): void {
   const existing = readMonadIndexEntry(monadId);
   if (!existing) return;

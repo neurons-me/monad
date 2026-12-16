@@ -159,6 +159,8 @@ There are three things working together:
 ------
 
 ## Where to go from here:
+- **How are apps selected from the tree?** → [Apps in the tree — netget](https://neurons-me.github.io/netget/docs/apps-in-the-tree.html). Netget owns app selection and serving; the monad enforces disclosure and destination write authority. Browser-origin isolation remains proposed.
+- **What do the app tests establish?** → [Universes, laws and tests](https://neurons-me.github.io/netget/docs/app-model-verification.html). Captured runs and reported integration results are labeled separately; they do not certify remote monad authority.
 - **Want to run it?** → [Typescript docs](https://neurons-me.github.io/monad/Typescript/)
 - **Want to understand the protocol?** → [NRP - Namespace Resolution Protocol](https://neurons-me.github.io/NRP/)
 - **Want to build an app on top of this?** → [this.me on npm](https://npmjs.com/package/this.me)

@@ -11,10 +11,10 @@ Monad routing works the same way.
 
 ## The model
 
-A namespace like `suis-macbook-air.local` is not a single process. It is a **surface** — potentially many monad Express instances running at different ports, each handling a slice of the workload:
+A namespace like `my-laptop.local` is not a single process. It is a **surface** — potentially many monad Express instances running at different ports, each handling a slice of the workload:
 
 ```
-suis-macbook-air.local
+my-laptop.local
   monad:cleaker   → port 4101  (healthy)
   monad:netget    → port 4102  (healthy)
   monad:cold-store           (sleeping)

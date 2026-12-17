@@ -125,7 +125,7 @@ One scorer has captured more than 70% of the total weight. The other scorers are
 
 **Remediation:** use per-claim weight overrides to cap the scorer temporarily:
 ```ts
-_.mesh.monads.frank.claimed["suis-macbook-air.local"]._weight_resonance = 0.4
+_.mesh.monads.frank.claimed["my-laptop.local"]._weight_resonance = 0.4
 ```
 
 ---
@@ -286,6 +286,6 @@ The global prior is never fully disabled so cross-namespace trends (e.g., a late
 Observe a namespace-specific blend:
 
 ```bash
-curl "http://localhost:8161/.mesh/weights?namespace=suis-macbook-air.local" | jq
-tsx scripts/watch-weights.ts --namespace suis-macbook-air.local
+curl "http://localhost:8161/.mesh/weights?namespace=my-laptop.local" | jq
+tsx scripts/watch-weights.ts --namespace my-laptop.local
 ```

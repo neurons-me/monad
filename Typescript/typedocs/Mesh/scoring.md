@@ -65,7 +65,7 @@ resonanceWeight: 0.8
 **Arbitrary fields — add anything:**
 
 ```ts
-_.mesh.monads.frank.claimed.suis-macbook-air.local = {
+_.mesh.monads.frank.claimed.my-laptop.local = {
   geopoliticalZone: "mx-east",
   energyProfile: "low-power",
   costPerRequest: 0.0012,
@@ -314,7 +314,7 @@ Every forwarded request produces a `DecisionEntry` written to JSONL when `MONAD_
 {
   "decisionId": "1746412800000:frank",
   "timestamp": 1746412800000,
-  "namespace": "suis-macbook-air.local",
+  "namespace": "my-laptop.local",
   "monadId": "frank",
   "score": 0.847,
   "margin": 0.046,
@@ -463,7 +463,7 @@ The first samples mostly update the global prior. As the namespace gains evidenc
 curl http://localhost:8161/.mesh/weights
 
 # Namespace view — includes sampleCount, maturity, namespace weights, and blend:
-curl "http://localhost:8161/.mesh/weights?namespace=suis-macbook-air.local"
+curl "http://localhost:8161/.mesh/weights?namespace=my-laptop.local"
 ```
 
 ```json
@@ -482,7 +482,7 @@ curl "http://localhost:8161/.mesh/weights?namespace=suis-macbook-air.local"
     "noLearning":     false
   },
   "namespace": {
-    "namespace": "suis-macbook-air.local",
+    "namespace": "my-laptop.local",
     "sampleCount": 140,
     "maturity": 0.7,
     "current": { "latency": 0.231, "recency": 0.352, "resonance": 0.438 },
@@ -510,7 +510,7 @@ MONAD_DEBUG_WEIGHTS=1 npm run dev
 # Live polling monitor (colored table + health warnings):
 tsx scripts/watch-weights.ts
 tsx scripts/watch-weights.ts --port 8282 --interval 3000
-tsx scripts/watch-weights.ts --namespace suis-macbook-air.local
+tsx scripts/watch-weights.ts --namespace my-laptop.local
 ```
 
 For full observability documentation and remediation guidance see [learning-observability.md](./learning-observability.md).

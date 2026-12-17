@@ -40,7 +40,7 @@ Netget stores the entry in memory with a TTL of `4 × heartbeatMs`. If the heart
 | Variable | Required | Purpose |
 |---|---|---|
 | `SEED` / `ME_SEED` | ✓ | Namespace authority key |
-| `ME_NAMESPACE` | — | Canonical rootspace name (e.g. `suis-macbook-air.local`) |
+| `ME_NAMESPACE` | — | Canonical rootspace name (e.g. `my-laptop.local`) |
 | `MONAD_NAME` | — | Human name of this surface instance |
 | `MONAD_PRIVATE_KEY` | — | Ed25519 surface identity key — generate and persist one per instance |
 | `ME_STATE_DIR` | — | Where `snapshot.json` lives (default: `me-state/`) — also the default anchor for `self.json` and persistent claim storage when set |

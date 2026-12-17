@@ -202,7 +202,7 @@ _.mesh.adaptiveWeights = {
 Namespace-local weights live under `_.mesh.nsWeights.<namespace>` and share the same shape:
 
 ```ts
-_.mesh.nsWeights.suis-macbook-air.local = {
+_.mesh.nsWeights.my-laptop.local = {
   latency:   0.231,
   recency:   0.352,
   resonance: 0.438,
@@ -233,7 +233,7 @@ The `_meta` fields are internal. The weight keys are readable and writable from 
 ```bash
 tsx scripts/watch-weights.ts
 tsx scripts/watch-weights.ts --port 8282 --interval 3000
-tsx scripts/watch-weights.ts --namespace suis-macbook-air.local
+tsx scripts/watch-weights.ts --namespace my-laptop.local
 ```
 
 This polls `GET /.mesh/weights` every 2 seconds and shows a color-coded table:

@@ -212,7 +212,7 @@ The `/blocks` endpoint projects that log. No separate database. No migrations. O
 ```
 Priority order for surface resolution:
 1. local processes first
-2. LAN / .local devices  (os.hostname() → suis-macbook-air.local)
+2. LAN / .local devices  (os.hostname() → my-laptop.local)
 3. trusted mirrors
 4. public surface (cleaker.me)
 ```

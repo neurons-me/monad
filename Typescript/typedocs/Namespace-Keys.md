@@ -34,8 +34,7 @@ held with the **owner's** key: a server that can open it with the owner's privat
    like any other data. Same rule as `netget.*`. Tests: `tests/keysReservedPathAuthorization.test.ts`, `commitGate.test.ts`.
 2. **netget reads the App ID from the tree** (`keys.namespace.meta.app.id`) and mounts `/oauth/facebook/{app,exchange}`
    with their own access policy. The App Secret stays an environment variable meanwhile. (Grok, netget.)
-3. **Claim the root** `cleaker.me`. Without a root claim nobody can sign `keys.namespace.*` (on the VM, 2026-11-25,
-   only `jabellae` and `suign` were claimed). Until then the root's keyring cannot be written at all — which is the
+3. **Claim the root** `cleaker.me`. Without a root claim nobody can sign `keys.namespace.*`. Until then the root's keyring cannot be written at all — which is the
    point of step 1.
 4. **A server encryption key.** Ed25519 signs; encryption needs X25519 — derived from the server's Ed25519 key or a
    separate key stored next to it — and its public half published (e.g. in `/__surface`) so the owner's browser can

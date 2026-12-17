@@ -39,7 +39,7 @@ me://<namespace>:read/surface.host.cpu   (NRP form)
 GET /apps/<name>/blockchain?prefix=surface.host
 ```
 
-Both paths resolve through `namespaceToKernelPrefix()` first — write and read under the namespace's *canonical* form (its actual root namespace, e.g. `suis-macbook-air.local`), not a gateway-routing alias (`local.host`, `local.netget`). Those aliases get translated to the canonical namespace by the HTTP layer before either read or write ever reaches the kernel; they are addressing conveniences, not namespaces themselves, and writing under the alias directly would silently land in the wrong place (or nowhere resolvable at all).
+Both paths resolve through `namespaceToKernelPrefix()` first — write and read under the namespace's *canonical* form (its actual root namespace, e.g. `my-laptop.local`), not a gateway-routing alias (`local.host`, `local.netget`). Those aliases get translated to the canonical namespace by the HTTP layer before either read or write ever reaches the kernel; they are addressing conveniences, not namespaces themselves, and writing under the alias directly would silently land in the wrong place (or nowhere resolvable at all).
 
 ## 3. Existing precedent: `surface.usage.*`
 

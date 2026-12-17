@@ -107,7 +107,7 @@ Any domain running compatible Monads can play this role. `cleaker.me` is the def
 A local-only Monad runs only for you — on your laptop, your home server, your LAN. It does not need to be publicly accessible.
 
 ```
-http://suis-macbook-air.local:8161/
+http://my-laptop.local:8161/
 ```
 
 You get the full kernel, the full memory log, the full identity — just not exposed to the internet.

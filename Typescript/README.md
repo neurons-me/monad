@@ -154,7 +154,7 @@ The two faults are different and read differently:
   configuration declares a space `this.me` refuses. Nothing has been written to the environment when it stops.
 
 What a monad declares as its own spaces, in these three variables, may have one label (`localhost`, `here`) or
-several (`local.cleaker`, `neurons.me`). Names inside a declared space (`jabellae.localhost`) and the space itself
+several (`local.cleaker`, `neurons.me`). Names inside a declared space (`lucia.localhost`) and the space itself
 (`me://localhost`) resolve against that declaration, and nothing undeclared does. The machine's hostname is not
 a declared space.
 

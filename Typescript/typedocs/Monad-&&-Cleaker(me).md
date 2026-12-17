@@ -45,25 +45,25 @@ The kernel is the storage. There is no separate database.
 A **monad** is not the namespace, not the host, and not the port. It is a *semantic execution route* chosen by the resolver:
 
 ```txt
-jabellae.cleaker.me/profile                 semantic path / meaning
-jabellae.cleaker.me/photos/iphone           semantic path / meaning
-jabellae.cleaker.me/.mesh/monads            internal Monad registry
-jabellae.cleaker.me[monadlisa]/profile      technical execution override
+lucia.cleaker.me/profile                 semantic path / meaning
+lucia.cleaker.me/photos/iphone           semantic path / meaning
+lucia.cleaker.me/.mesh/monads            internal Monad registry
+lucia.cleaker.me[monadlisa]/profile      technical execution override
 monadlisa@127.0.0.1:8161                    Monad instance + endpoint
 ```
 
 The normal user-facing address has no monad selector:
 
 ```txt
-me://jabellae.cleaker.me/profile
+me://lucia.cleaker.me/profile
 ```
 
 A monad selector is only a technical override. These still target the same semantic node:
 
 ```txt
-me://jabellae.cleaker.me[monadlisa]/profile
-me://jabellae.cleaker.me[monadluis]/profile
-me://jabellae.cleaker.me[device:macbook]/profile
+me://lucia.cleaker.me[monadlisa]/profile
+me://lucia.cleaker.me[monadluis]/profile
+me://lucia.cleaker.me[device:macbook]/profile
 ```
 
 Named selectors force or identify execution. Device/tag/host selectors constrain
@@ -97,7 +97,7 @@ It is a **public domain** with Monads that act as a canonical public root — a 
 
 ###### That means:
 - infrastructure-wise, it is a public namespace served by Monads
-- semantically, it is a well-known root for public namespaces like `jabellae.cleaker.me`
+- semantically, it is a well-known root for public namespaces like `lucia.cleaker.me`
 Any domain running compatible Monads can play this role. `cleaker.me` is the default, not the only option.
 
 ---
@@ -157,7 +157,7 @@ So a key space may live on many Monads and still remain private if its audience 
 
 ```
 T = {monadlisa, worker-a, phone-agent}  ← Monads where it lives
-A = {jabellae}                         ← who can read it
+A = {lucia}                         ← who can read it
 ```
 
 ---

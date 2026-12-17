@@ -75,7 +75,7 @@ Host: username.cleaker.me
 In-process, writing directly against the kernel it holds:
 
 ```ts
-me["@"]("jabellae");            // your digital identity
+me["@"]("lucia");            // your digital identity
 me.profile.name("José Abella"); // declare meaning
 
 me("profile.name"); // "José Abella" — resolve meaning

@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 3.1.0
+
+Requires this.me ^5.2.0 (proof codec). Includes the unpublished 3.0.2 changes.
 
 ### The machine is the root
 

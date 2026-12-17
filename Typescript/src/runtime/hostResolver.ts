@@ -42,13 +42,13 @@ export type ResolveHostToMeUriResult =
 
 /**
  * What this monad needs from this.me, stated once. package.json carries the same floor as a range
- * (`this.me: ^4.2.0`), so an incompatible install is refused when dependencies are resolved; this
+ * (`this.me: ^5.2.0`), so an incompatible install is refused when dependencies are resolved; this
  * is the check that still answers if one gets through, and it says what is missing instead of failing on an
  * undefined function somewhere later.
  */
 export const REQUIRED_ME = {
-  version: "5.1.0",
-  feature: "runtime-declared spaces, public projection",
+  version: "5.2.0",
+  feature: "runtime-declared spaces, public projection, proof codec",
   capabilities: ["validateKnownSpaces", "parseMeSpaceUri", "tryParseMeSpaceUri"],
   // Methods of the kernel instance (the default export's prototype). projectPublic is what every public read answers
   // from (claim/memoryStore.ts readPublicBranchForNamespace): the kernel's own view for a reader without a key.

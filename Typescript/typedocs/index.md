@@ -1,5 +1,4 @@
 ---
-layout: readme
 title: monad.ai — Docs
 ---
 

@@ -321,5 +321,7 @@ monad.ai   → daemon. runs the kernel over HTTP. registers on the mesh.
 netget     → gateway. routes physical requests to monad endpoints.
 ```
 
+Specification: [Agentic AI Stack](https://suign.github.io/AgenticStack.html) — orchestration, evals, sub-agents, model routing and agent memory.
+
 > The namespace is not storage. The namespace is chemistry.
 > It is the surface where identities react and compounds form.

@@ -165,6 +165,7 @@ There are three things working together:
 - **Want to understand the protocol?** → [NRP - Namespace Resolution Protocol](https://neurons-me.github.io/NRP/)
 - **Want to build an app on top of this?** → [this.me on npm](https://npmjs.com/package/this.me)
 - **Want to understand the big picture?** → [neurons.me](https://neurons.me/)
+- **How does monad fit in an AI agent system?** → [Agentic AI Stack: model routing](https://suign.github.io/AgenticStack.html#model-routing)
 - **How does the mesh pick a live monad?** → [Subtractive Synthesis](https://neurons-me.github.io/monad/Typescript/typedocs/Subtractive-Synthesis.html)
 
 ------
